@@ -1,0 +1,15 @@
+import {describe,it,expect} from "vitest";
+import {calculateDay,expectedExit,validateSwipes,type Swipe} from "./attendance";
+const base="2026-12-07T";
+const row=(id:string,type:Swipe["swipe_type"],time:string):Swipe=>({id,swipe_type:type,swipe_timestamp:base+time+":00+05:30",swipe_source:"AUTOMATIC"});
+describe("attendance engine",()=>{
+ it("calculates the requested 9h02 office / 8h floor example",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:01"),row("3","3_OUT","12:00"),row("4","3_IN","13:00"),row("5","3_OUT","18:01"),row("6","G_OUT","18:02")];
+  const t=calculateDay(rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));
+  expect(t.office).toBe(9*3600000+2*60000);expect(t.floor).toBe(8*3600000);expect(t.breakMs).toBe(62*60000);expect(validateSwipes(rows)).toBeNull();
+ });
+ it("rejects leaving office while still on third floor",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:01"),row("3","G_OUT","18:00")])).toContain("3 OUT"));
+ it("supports multiple office and floor sessions",()=>expect(validateSwipes([row("1","G_IN","08:00"),row("2","3_IN","08:01"),row("3","3_OUT","12:00"),row("4","G_OUT","12:01"),row("5","G_IN","13:00"),row("6","3_IN","13:01"),row("7","3_OUT","18:00"),row("8","G_OUT","18:01")])).toBeNull());
+ it("calculates projected exit based on the larger remaining target",()=>{const t={office:8*3600000,floor:7*3600000,breakMs:3600000,openOffice:null,openFloor:null,rows:[]};const now=new Date("2026-12-07T10:00:00Z");expect(expectedExit(t,now).remaining).toBe(3600000);});
+ it("rejects duplicate timestamps",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:00")])).toContain("same timestamp"));
+});

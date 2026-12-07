@@ -1,43 +1,51 @@
-# NeoMBS – Office Attendance Tracker
+# NeoMBS – Personal Office Attendance Tracker
 
-A responsive single-user attendance tracker for Ground-floor office entry/exit and 3rd-floor presence. All displayed dates and swipe times use **Asia/Kolkata (IST)**. The user interface displays time in **12-hour AM/PM format**; timestamps are stored internally in an unambiguous 24-hour format for accurate calculations.
+Next.js 15 + React + TypeScript + Supabase + Vercel. All business-day grouping and visible timestamps use **Asia/Kolkata**. The UI uses **12-hour AM/PM time**; database timestamps remain timezone-aware.
 
-## Run locally
+## Features
+- Supabase email/password authentication, sign-up, login, password-reset email and logout.
+- Four swipe actions (G IN, G OUT, 3 IN, 3 OUT) with immediate timestamp capture.
+- Database-level chronological swipe validation, including protection against duplicate and invalid sequences.
+- 9-hour office target, 8-hour third-floor target and break = office minus third-floor time.
+- Live session duration, remaining target time and conditional expected-exit estimate.
+- Monthly calendar, selected-day history, weekly/monthly/all-date reports.
+- Manual missed-swipe entry/edit, confirmed deletion and database audit trigger.
+- Excel workbook with daily summary and individual swipe details.
+- Responsive dashboard and dark/light preference toggle.
 
-Open `index.html` in a modern browser, or run a static server:
+## Setup
+1. Create a Supabase project.
+2. In Supabase **SQL Editor**, run the entire `supabase/schema.sql` script.
+3. In Supabase **Authentication → URL Configuration**, set the Site URL to your Vercel domain and add the local and production redirect URLs.
+4. In Supabase **Authentication → Providers → Email**, enable Email. For a personal app, disable public sign-ups after creating your account if you want to prevent other accounts from registering.
+5. Copy `.env.example` to `.env.local` and fill in the Supabase Project URL and anon/public key. Never put a service-role key in the browser or GitHub.
+6. Install and run:
+   ```bash
+   npm install
+   npm run dev
+   ```
+7. Push to GitHub and import the repository into Vercel. Set these two Vercel environment variables for Production (and Preview if desired):
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+8. Redeploy after setting environment variables.
 
-```bash
-npx serve .
-```
-
-## Deploy to Vercel
-
-1. Import `Nshravankumar4/NeoMBS` into Vercel.
-2. Select **Other** as the framework preset if prompted.
-3. Keep build and output settings at their static-site defaults.
-4. Deploy. New commits to the connected branch should trigger a deployment.
+## Deploy
+Vercel should detect Next.js automatically. Use the default Next.js build command (`next build`) and output settings. Do not configure the project as a static HTML site.
 
 ## Attendance rules
+- Every valid G IN/G OUT pair contributes to office presence.
+- Every valid 3 IN/3 OUT pair contributes to third-floor presence.
+- Third-floor time is a subset of office time; break/away-from-floor is office minus floor.
+- 3 IN requires being inside the office; G OUT requires closing an active third-floor session first.
+- Multiple sessions per day are supported. Daily sessions are grouped by the India calendar date.
+- Expected exit is a projection, not a guarantee: it assumes the remaining target time can be completed continuously on the 3rd floor. If outside, it assumes office entry and third-floor work can start immediately.
+- Manual time entry accepts `hh:mm AM/PM`, for example `01:30 PM`.
 
-- Office presence: sum of each valid `G IN → G OUT` session; daily target **9 hours**.
-- 3rd-floor presence: sum of each valid `3 IN → 3 OUT` session; daily target **8 hours**.
-- Break/away-from-3rd-floor time = office presence minus 3rd-floor presence. Time outside the office is not counted as break.
-- A user must be inside the office before `3 IN`; a 3rd-floor session must be closed with `3 OUT` before `G OUT`.
-- Multiple valid office and 3rd-floor sessions are supported each day.
-- Swipe actions capture the current time; manual entries let the user add or edit a missed swipe at its original date/time.
-- Duplicate or invalid chronological sequences are rejected.
-- Calendar, selected-day history, weekly/monthly/all-date reports, live session duration, remaining target time, a projected exit-time estimate, Excel export, JSON backup/restore and a local edit/delete audit trail are included.
-- The projected exit time is an estimate: it assumes the user can continue or start working on the 3rd floor immediately. When outside the office, it is explicitly conditional on entering now.
+## Tests
+Run `npm test` for attendance-engine unit tests. Run `npm run build` before deployment.
 
-## Data storage and security limitations
-
-- This deployment is a **browser-local version**. Attendance and audit data are stored in this browser's localStorage.
-- It does not yet include account login, Supabase/PostgreSQL cloud storage, cross-device synchronization, server-side backups, or tamper-resistant audit history.
-- Browser data can be cleared by the user or browser. Download JSON backups and Excel reports regularly.
-- Do not treat this local-only version as an official or tamper-proof attendance system.
-- A production multi-device version needs a Supabase project, authentication, database schema, row-level security policies, and configured environment variables before those features can be enabled.
-
-## Files
-
-- `index.html` – application UI and logic
-- `vercel.json` – static Vercel routing configuration
+## Security and privacy
+- Supabase Auth protects the dashboard. Row Level Security restricts swipe and audit rows to the authenticated owner.
+- A database trigger validates the complete chronological sequence on insert/update and records insert/update/delete audit events.
+- The app uses only the public anon key in the browser; never expose the Supabase service-role key.
+- This is a personal tracking utility, not a tamper-proof employer attendance system. Keep your Supabase project and recovery email secure.
