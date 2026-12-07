@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {calculateDay,expectedExit,validateSwipes,istDate as istDateForTest,istTime,localDateTimeToIso,type Swipe} from "./attendance";
+import {calculateDay,expectedExit,validateSwipes,istDate as istDateForTest,istTime,localDateTimeToIso,isGInAllowed,type Swipe} from "./attendance";
 const base="2026-12-07T";
 const row=(id:string,type:Swipe["swipe_type"],time:string):Swipe=>({id,swipe_type:type,swipe_timestamp:base+time+":00+05:30",swipe_source:"AUTOMATIC"});
 describe("attendance engine",()=>{
@@ -40,6 +40,13 @@ describe("attendance engine",()=>{
   expect(()=>localDateTimeToIso("2026-02-30","09:00 AM")).toThrow("real calendar date");
   expect(istTime(localDateTimeToIso("2026-12-07","12:00 AM"))).toContain("12:00 AM");
   expect(istTime(localDateTimeToIso("2026-12-07","12:00 PM"))).toContain("12:00 PM");
+ });
+ it("allows G IN from 1 AM through 10:59 PM IST and rejects the boundary times",()=>{
+  expect(isGInAllowed("2026-12-07T01:00:00+05:30")).toBe(true);
+  expect(isGInAllowed("2026-12-07T22:59:59+05:30")).toBe(true);
+  expect(isGInAllowed("2026-12-07T00:59:59+05:30")).toBe(false);
+  expect(isGInAllowed("2026-12-07T23:00:00+05:30")).toBe(false);
+  expect(validateSwipes([{id:"a",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:00:00+05:30",swipe_source:"MANUAL"}])).toContain("01:00 AM");
  });
  it("rejects duplicate timestamps",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:00")])).toContain("same timestamp"));
 });
