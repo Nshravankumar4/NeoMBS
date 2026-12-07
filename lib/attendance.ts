@@ -67,8 +67,10 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
     if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
   }
   const todayRows=rows;
-  const openOfficeForDay=openOffice&&istDate(openOffice)===day?openOffice:null;
-  const openFloorForDay=openFloor&&istDate(openFloor)===day?openFloor:null;
+  // Keep an overnight session visible as active on today's dashboard,
+  // while historical dates show only their own completed intervals.
+  const openOfficeForDay=day===todayIst?openOffice:null;
+  const openFloorForDay=day===todayIst?openFloor:null;
   return {office,floor,breakMs:Math.max(0,office-floor),openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
 }
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
