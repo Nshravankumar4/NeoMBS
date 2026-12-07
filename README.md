@@ -1,6 +1,6 @@
 # NeoMBS – Office Attendance Tracker
 
-A responsive single-user attendance tracker for Ground-floor office entry/exit and 3rd-floor presence. All displayed dates and swipe times use **Asia/Kolkata (IST)**.
+A responsive single-user attendance tracker for Ground-floor office entry/exit and 3rd-floor presence. All displayed dates and swipe times use **Asia/Kolkata (IST)**. The user interface displays time in **12-hour AM/PM format**; timestamps are stored internally in an unambiguous 24-hour format for accurate calculations.
 
 ## Run locally
 
@@ -26,7 +26,8 @@ npx serve .
 - Multiple valid office and 3rd-floor sessions are supported each day.
 - Swipe actions capture the current time; manual entries let the user add or edit a missed swipe at its original date/time.
 - Duplicate or invalid chronological sequences are rejected.
-- Calendar, selected-day history, weekly/monthly/all-date reports, live session duration, remaining target time, Excel export, JSON backup/restore and a local edit/delete audit trail are included.
+- Calendar, selected-day history, weekly/monthly/all-date reports, live session duration, remaining target time, a projected exit-time estimate, Excel export, JSON backup/restore and a local edit/delete audit trail are included.
+- The projected exit time is an estimate: it assumes the user can continue or start working on the 3rd floor immediately. When outside the office, it is explicitly conditional on entering now.
 
 ## Data storage and security limitations
 
