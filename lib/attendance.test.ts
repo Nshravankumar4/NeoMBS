@@ -22,7 +22,7 @@ describe("attendance engine",()=>{
   expect(validateSwipes(rows)).toBeNull();
   expect(calculateDay(rows,"2026-12-07").office).toBe(90*60000);
   expect(calculateDay(rows,"2026-12-07").floor).toBe(80*60000);
-  expect(calculateDay(rows,"2026-12-08").office).toBe(90*60000);
+  expect(calculateDay(rows,"2026-12-08").office).toBe(30*60000);
   expect(calculateDay(rows,"2026-12-08").floor).toBe(20*60000);
  });
  it("counts the portion of an unfinished overnight session on the previous date",()=>{
