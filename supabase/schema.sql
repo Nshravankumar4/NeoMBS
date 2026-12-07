@@ -27,7 +27,7 @@ create policy "Users manage own swipes" on public.attendance_swipes for all to a
 drop policy if exists "Users read own audit" on public.attendance_audit_logs;
 create policy "Users read own audit" on public.attendance_audit_logs for select to authenticated using(auth.uid()=user_id);
 create or replace function public.validate_attendance_swipe() returns trigger language plpgsql security definer set search_path=public as $$
-declare r record; d date; office_open boolean:=false; floor_open boolean:=false; last_time timestamptz:=null;
+declare r record; office_open boolean:=false; floor_open boolean:=false; last_time timestamptz:=null;
 begin
  if auth.uid() is null or auth.uid()<>new.user_id then raise exception 'Not authorized for this attendance record'; end if;
  perform 1 from auth.users where id=new.user_id for update;
@@ -37,10 +37,6 @@ begin
    union all select new.swipe_type,new.swipe_timestamp
   ) q order by swipe_timestamp
  loop
-  if d is distinct from (r.swipe_timestamp at time zone 'Asia/Kolkata')::date then
-   if d is not null and (office_open or floor_open) then raise exception 'A swipe session is still open at the India date boundary. Close all sessions before midnight.'; end if;
-   d:=(r.swipe_timestamp at time zone 'Asia/Kolkata')::date;office_open:=false;floor_open:=false;last_time:=null;
-  end if;
   if last_time=r.swipe_timestamp then raise exception 'Two swipes cannot have the same timestamp'; end if;
   last_time:=r.swipe_timestamp;
   case r.swipe_type

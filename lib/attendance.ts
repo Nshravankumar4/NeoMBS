@@ -9,7 +9,20 @@ export function istDate(iso: string | Date): string {
   return new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(iso));
 }
 export function istTime(iso: string | Date, seconds=false): string {
-  return new Intl.DateTimeFormat("en-IN",{timeZone:TZ,hour:"2-digit",minute:"2-digit",...(seconds?{second:"2-digit"}:{}),hour12:true}).format(new Date(iso));
+  return new Intl.DateTimeFormat("en-US",{timeZone:TZ,hour:"2-digit",minute:"2-digit",...(seconds?{second:"2-digit"}:{}),hour12:true}).format(new Date(iso));
+}
+export function istLongDate(day:string):string {
+  const [y,m,d]=day.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-IN",{timeZone:"UTC",weekday:"long",day:"2-digit",month:"long",year:"numeric"}).format(new Date(Date.UTC(y,m-1,d,12)));
+}
+function istDayBounds(day:string):{start:number;end:number}{
+  const [y,m,d]=day.split("-").map(Number);
+  const start=Date.UTC(y,m-1,d)-330*60_000;
+  return {start,end:start+24*60*60_000};
+}
+function clippedDuration(start:number,end:number,day:string):number{
+  const b=istDayBounds(day);
+  return Math.max(0,Math.min(end,b.end)-Math.max(start,b.start));
 }
 export function istDateTime(iso: string): string {
   return new Intl.DateTimeFormat("en-IN",{timeZone:TZ,dateStyle:"medium",timeStyle:"short",hour12:true}).format(new Date(iso));
@@ -26,10 +39,9 @@ export function localDateTimeToIso(date: string,time: string): string {
 }
 export function validateSwipes(input: Swipe[]): string | null {
   const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
-  let day="",office=false,floor=false,last=-1;
+  let office=false,floor=false,last=-1;
   for(const s of sorted){
     const ts=Date.parse(s.swipe_timestamp);if(!Number.isFinite(ts))return "Invalid swipe timestamp.";
-    const d=istDate(s.swipe_timestamp);if(d!==day){if(day&&(office||floor))return "A swipe session is still open at the India date boundary. Close all sessions before midnight.";day=d;office=false;floor=false;last=-1;}
     if(ts===last)return "Two swipes cannot have the same timestamp.";last=ts;
     if(s.swipe_type==="G_IN"){if(office)return "G IN rejected: already inside the office.";office=true;}
     if(s.swipe_type==="G_OUT"){if(!office)return "G OUT rejected: record G IN first.";if(floor)return "G OUT rejected: record 3 OUT first.";office=false;}
@@ -40,16 +52,20 @@ export function validateSwipes(input: Swipe[]): string | null {
 }
 export type DayTotals={office:number;floor:number;breakMs:number;openOffice:string|null;openFloor:string|null;rows:Swipe[]};
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
-  const rows=input.filter(s=>istDate(s.swipe_timestamp)===day).sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
+  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
+  const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
   let office=0,floor=0,openOffice:string|null=null,openFloor:string|null=null;
-  for(const s of rows){const t=Date.parse(s.swipe_timestamp);
+  for(const s of all){const t=Date.parse(s.swipe_timestamp);
     if(s.swipe_type==="G_IN")openOffice=s.swipe_timestamp;
-    if(s.swipe_type==="G_OUT"&&openOffice){office+=Math.max(0,t-Date.parse(openOffice));openOffice=null;}
+    if(s.swipe_type==="G_OUT"&&openOffice){office+=clippedDuration(Date.parse(openOffice),t,day);openOffice=null;}
     if(s.swipe_type==="3_IN")openFloor=s.swipe_timestamp;
-    if(s.swipe_type==="3_OUT"&&openFloor){floor+=Math.max(0,t-Date.parse(openFloor));openFloor=null;}
+    if(s.swipe_type==="3_OUT"&&openFloor){floor+=clippedDuration(Date.parse(openFloor),t,day);openFloor=null;}
   }
-  if(day===istDate(now)){if(openOffice)office+=Math.max(0,now.getTime()-Date.parse(openOffice));if(openFloor)floor+=Math.max(0,now.getTime()-Date.parse(openFloor));}
-  return {office,floor,breakMs:Math.max(0,office-floor),openOffice,openFloor,rows};
+  if(day===istDate(now)){if(openOffice)office+=clippedDuration(Date.parse(openOffice),now.getTime(),day);if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);}
+  const todayRows=rows;
+  const openOfficeForDay=openOffice&&istDate(openOffice)===day?openOffice:null;
+  const openFloorForDay=openFloor&&istDate(openFloor)===day?openFloor:null;
+  return {office,floor,breakMs:Math.max(0,office-floor),openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
 }
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
   const officeLeft=Math.max(0,OFFICE_TARGET-t.office),floorLeft=Math.max(0,FLOOR_TARGET-t.floor),remaining=Math.max(officeLeft,floorLeft);

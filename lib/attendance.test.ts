@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {calculateDay,expectedExit,validateSwipes,istDate as istDateForTest,type Swipe} from "./attendance";
+import {calculateDay,expectedExit,validateSwipes,istDate as istDateForTest,istTime,localDateTimeToIso,type Swipe} from "./attendance";
 const base="2026-12-07T";
 const row=(id:string,type:Swipe["swipe_type"],time:string):Swipe=>({id,swipe_type:type,swipe_timestamp:base+time+":00+05:30",swipe_source:"AUTOMATIC"});
 describe("attendance engine",()=>{
@@ -12,5 +12,23 @@ describe("attendance engine",()=>{
  it("supports multiple office and floor sessions",()=>expect(validateSwipes([row("1","G_IN","08:00"),row("2","3_IN","08:01"),row("3","3_OUT","12:00"),row("4","G_OUT","12:01"),row("5","G_IN","13:00"),row("6","3_IN","13:01"),row("7","3_OUT","18:00"),row("8","G_OUT","18:01")])).toBeNull());
  it("calculates projected exit based on the larger remaining target",()=>{const t={office:8*3600000,floor:7*3600000,breakMs:3600000,openOffice:null,openFloor:null,rows:[]};const now=new Date("2026-12-07T10:00:00Z");expect(expectedExit(t,now).remaining).toBe(3600000);});
  it("groups timestamps by India date, not UTC date",()=>{const s=row("1","G_IN","23:30");expect(istDateForTest(s.swipe_timestamp)).toBe("2026-12-07");});
+ it("allows an office session to cross IST midnight and splits time into each date",()=>{
+  const rows:Swipe[]=[
+   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:30:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T23:40:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"3",swipe_type:"3_OUT",swipe_timestamp:"2026-12-08T00:20:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"4",swipe_type:"G_OUT",swipe_timestamp:"2026-12-08T00:30:00+05:30",swipe_source:"AUTOMATIC"}
+  ];
+  expect(validateSwipes(rows)).toBeNull();
+  expect(calculateDay(rows,"2026-12-07").office).toBe(30*60000);
+  expect(calculateDay(rows,"2026-12-07").floor).toBe(20*60000);
+  expect(calculateDay(rows,"2026-12-08").office).toBe(30*60000);
+  expect(calculateDay(rows,"2026-12-08").floor).toBe(20*60000);
+ });
+ it("rejects an invalid date and accepts noon/midnight in IST",()=>{
+  expect(()=>localDateTimeToIso("2026-02-30","09:00 AM")).toThrow("real calendar date");
+  expect(istTime(localDateTimeToIso("2026-12-07","12:00 AM"))).toContain("12:00 AM");
+  expect(istTime(localDateTimeToIso("2026-12-07","12:00 PM"))).toContain("12:00 PM");
+ });
  it("rejects duplicate timestamps",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:00")])).toContain("same timestamp"));
 });
