@@ -61,7 +61,11 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
     if(s.swipe_type==="3_IN")openFloor=s.swipe_timestamp;
     if(s.swipe_type==="3_OUT"&&openFloor){floor+=clippedDuration(Date.parse(openFloor),t,day);openFloor=null;}
   }
-  if(day===istDate(now)){if(openOffice)office+=clippedDuration(Date.parse(openOffice),now.getTime(),day);if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);}
+  const todayIst=istDate(now);
+  if(day<=todayIst){
+    if(openOffice)office+=clippedDuration(Date.parse(openOffice),now.getTime(),day);
+    if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
+  }
   const todayRows=rows;
   const openOfficeForDay=openOffice&&istDate(openOffice)===day?openOffice:null;
   const openFloorForDay=openFloor&&istDate(openFloor)===day?openFloor:null;

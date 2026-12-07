@@ -25,6 +25,17 @@ describe("attendance engine",()=>{
   expect(calculateDay(rows,"2026-12-08").office).toBe(30*60000);
   expect(calculateDay(rows,"2026-12-08").floor).toBe(20*60000);
  });
+ it("counts the portion of an unfinished overnight session on the previous date",()=>{
+  const rows:Swipe[]=[
+   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:30:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T23:40:00+05:30",swipe_source:"AUTOMATIC"}
+  ];
+  const now=new Date("2026-12-08T01:00:00+05:30");
+  expect(calculateDay(rows,"2026-12-07",now).office).toBe(30*60000);
+  expect(calculateDay(rows,"2026-12-07",now).floor).toBe(20*60000);
+  expect(calculateDay(rows,"2026-12-08",now).office).toBe(60*60000);
+  expect(calculateDay(rows,"2026-12-08",now).floor).toBe(60*60000);
+ });
  it("rejects an invalid date and accepts noon/midnight in IST",()=>{
   expect(()=>localDateTimeToIso("2026-02-30","09:00 AM")).toThrow("real calendar date");
   expect(istTime(localDateTimeToIso("2026-12-07","12:00 AM"))).toContain("12:00 AM");
