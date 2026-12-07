@@ -1,28 +1,42 @@
 # NeoMBS – Office Attendance Tracker
 
-A mobile-friendly attendance tracker for recording Ground-floor (G) and 3rd-floor swipes.
+A responsive single-user attendance tracker for Ground-floor office entry/exit and 3rd-floor presence. All displayed dates and swipe times use **Asia/Kolkata (IST)**.
 
 ## Run locally
-Open `index.html` in a browser, or run a static server such as:
+
+Open `index.html` in a modern browser, or run a static server:
+
 ```bash
 npx serve .
 ```
 
 ## Deploy to Vercel
-1. Import this GitHub repository into Vercel.
-2. Choose **Other** as the framework preset if prompted.
-3. Leave build and output settings empty/default for static deployment.
-4. Deploy.
+
+1. Import `Nshravankumar4/NeoMBS` into Vercel.
+2. Select **Other** as the framework preset if prompted.
+3. Keep build and output settings at their static-site defaults.
+4. Deploy. New commits to the connected branch should trigger a deployment.
 
 ## Attendance rules
-- Ground-floor office presence target: 9 hours.
-- 3rd-floor presence target: 8 hours.
-- Break/away-from-3rd-floor time is office presence minus 3rd-floor presence.
-- Swipe timestamps are interpreted in Asia/Kolkata.
-- Manual missing swipes are marked MANUAL; normal punches are AUTOMATIC.
-- Excel export contains daily summaries.
 
-## Important limitations of this first version
-- Data is stored in browser localStorage on this device/browser only. Clearing browser data or switching devices can remove or hide records.
-- There is no Supabase login, cloud database, cross-device sync, or server-side audit log yet.
-- Export Excel regularly as a backup. Do not treat this browser-only version as an official attendance record.
+- Office presence: sum of each valid `G IN → G OUT` session; daily target **9 hours**.
+- 3rd-floor presence: sum of each valid `3 IN → 3 OUT` session; daily target **8 hours**.
+- Break/away-from-3rd-floor time = office presence minus 3rd-floor presence. Time outside the office is not counted as break.
+- A user must be inside the office before `3 IN`; a 3rd-floor session must be closed with `3 OUT` before `G OUT`.
+- Multiple valid office and 3rd-floor sessions are supported each day.
+- Swipe actions capture the current time; manual entries let the user add or edit a missed swipe at its original date/time.
+- Duplicate or invalid chronological sequences are rejected.
+- Calendar, selected-day history, weekly/monthly/all-date reports, live session duration, remaining target time, Excel export, JSON backup/restore and a local edit/delete audit trail are included.
+
+## Data storage and security limitations
+
+- This deployment is a **browser-local version**. Attendance and audit data are stored in this browser's localStorage.
+- It does not yet include account login, Supabase/PostgreSQL cloud storage, cross-device synchronization, server-side backups, or tamper-resistant audit history.
+- Browser data can be cleared by the user or browser. Download JSON backups and Excel reports regularly.
+- Do not treat this local-only version as an official or tamper-proof attendance system.
+- A production multi-device version needs a Supabase project, authentication, database schema, row-level security policies, and configured environment variables before those features can be enabled.
+
+## Files
+
+- `index.html` – application UI and logic
+- `vercel.json` – static Vercel routing configuration
