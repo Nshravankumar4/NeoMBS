@@ -18,6 +18,8 @@ export function localDateTimeToIso(date: string,time: string): string {
   const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const t=/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(time.trim());
   if(!m || !t) throw new Error("Enter a valid date and time, e.g. 01:30 PM.");
+  const y=Number(m[1]),mo=Number(m[2]),day=Number(m[3]),check=new Date(Date.UTC(y,mo-1,day));
+  if(check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==day) throw new Error("Enter a real calendar date.");
   let h=Number(t[1])%12;if(t[3].toUpperCase()==="PM")h+=12;
   const utc=Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]),h,Number(t[2]))-330*60000;
   return new Date(utc).toISOString();
