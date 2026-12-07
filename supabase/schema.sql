@@ -39,6 +39,12 @@ begin
  loop
   if last_time=r.swipe_timestamp then raise exception 'Two swipes cannot have the same timestamp'; end if;
   last_time:=r.swipe_timestamp;
+  if r.swipe_type='G_IN' and (
+    (r.swipe_timestamp at time zone 'Asia/Kolkata')::time < time '01:00'
+    or (r.swipe_timestamp at time zone 'Asia/Kolkata')::time >= time '23:00'
+  ) then
+   raise exception 'G IN is allowed only from 01:00 AM (inclusive) until 11:00 PM (exclusive) India Standard Time';
+  end if;
   case r.swipe_type
    when 'G_IN' then if office_open then raise exception 'G IN rejected: already inside office'; end if;office_open:=true;
    when 'G_OUT' then if not office_open then raise exception 'G OUT rejected: G IN first'; end if;if floor_open then raise exception 'G OUT rejected: record 3 OUT first';end if;office_open:=false;
