@@ -27,7 +27,7 @@ export function validateSwipes(input: Swipe[]): string | null {
   let day="",office=false,floor=false,last=-1;
   for(const s of sorted){
     const ts=Date.parse(s.swipe_timestamp);if(!Number.isFinite(ts))return "Invalid swipe timestamp.";
-    const d=istDate(s.swipe_timestamp);if(d!==day){day=d;office=false;floor=false;last=-1;}
+    const d=istDate(s.swipe_timestamp);if(d!==day){if(day&&(office||floor))return "A swipe session is still open at the India date boundary. Close all sessions before midnight.";day=d;office=false;floor=false;last=-1;}
     if(ts===last)return "Two swipes cannot have the same timestamp.";last=ts;
     if(s.swipe_type==="G_IN"){if(office)return "G IN rejected: already inside the office.";office=true;}
     if(s.swipe_type==="G_OUT"){if(!office)return "G OUT rejected: record G IN first.";if(floor)return "G OUT rejected: record 3 OUT first.";office=false;}

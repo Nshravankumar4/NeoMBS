@@ -38,6 +38,7 @@ begin
   ) q order by swipe_timestamp
  loop
   if d is distinct from (r.swipe_timestamp at time zone 'Asia/Kolkata')::date then
+   if d is not null and (office_open or floor_open) then raise exception 'A swipe session is still open at the India date boundary. Close all sessions before midnight.'; end if;
    d:=(r.swipe_timestamp at time zone 'Asia/Kolkata')::date;office_open:=false;floor_open:=false;last_time:=null;
   end if;
   if last_time=r.swipe_timestamp then raise exception 'Two swipes cannot have the same timestamp'; end if;

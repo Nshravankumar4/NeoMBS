@@ -42,7 +42,7 @@ Vercel should detect Next.js automatically. Use the default Next.js build comman
 - Manual time entry accepts `hh:mm AM/PM`, for example `01:30 PM`.
 
 ## Tests
-Run `npm test` for attendance-engine unit tests. Run `npm run build` before deployment.
+Run `npm test` for attendance-engine unit tests. Run `npx tsc --noEmit` and `npm run build` before deployment. GitHub Actions runs these checks on pushes and pull requests.
 
 ## Security and privacy
 - Supabase Auth protects the dashboard. Row Level Security restricts swipe and audit rows to the authenticated owner.
