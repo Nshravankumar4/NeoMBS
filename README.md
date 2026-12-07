@@ -18,7 +18,9 @@ Next.js 15 + React + TypeScript + Supabase + Vercel. All business-day grouping a
 2. In Supabase **SQL Editor**, run the entire `supabase/schema.sql` script.
 3. In Supabase **Authentication → URL Configuration**, set the Site URL to your Vercel domain and add the local and production redirect URLs.
 4. In Supabase **Authentication → Providers → Email**, enable Email. For a personal app, disable public sign-ups after creating your account if you want to prevent other accounts from registering.
-5. Copy `.env.example` to `.env.local` and fill in the Supabase Project URL and anon/public key. Never put a service-role key in the browser or GitHub.
+5. Copy `.env.example` to `.env.local` and fill in:
+   - `NEXT_PUBLIC_SUPABASE_URL` — your Supabase Project URL.
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — your Supabase publishable key.
 6. Install and run:
    ```bash
    npm install
@@ -26,8 +28,10 @@ Next.js 15 + React + TypeScript + Supabase + Vercel. All business-day grouping a
    ```
 7. Push to GitHub and import the repository into Vercel. Set these two Vercel environment variables for Production (and Preview if desired):
    - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 8. Redeploy after setting environment variables.
+
+The app also accepts the older `NEXT_PUBLIC_SUPABASE_ANON_KEY` variable as a compatibility fallback. Prefer the publishable-key variable for new setup.
 
 ## Deploy
 Vercel should detect Next.js automatically. Use the default Next.js build command (`next build`) and output settings. Do not configure the project as a static HTML site.
@@ -47,5 +51,5 @@ Run `npm test` for attendance-engine unit tests. Run `npx tsc --noEmit` and `npm
 ## Security and privacy
 - Supabase Auth protects the dashboard. Row Level Security restricts swipe and audit rows to the authenticated owner.
 - A database trigger validates the complete chronological sequence on insert/update and records insert/update/delete audit events.
-- The app uses only the public anon key in the browser; never expose the Supabase service-role key.
+- The app uses only the public publishable/anon key in the browser; never expose the Supabase service-role key.
 - This is a personal tracking utility, not a tamper-proof employer attendance system. Keep your Supabase project and recovery email secure.
