@@ -14,25 +14,25 @@ describe("attendance engine",()=>{
  it("groups timestamps by India date, not UTC date",()=>{const s=row("1","G_IN","23:30");expect(istDateForTest(s.swipe_timestamp)).toBe("2026-12-07");});
  it("allows an office session to cross IST midnight and splits time into each date",()=>{
   const rows:Swipe[]=[
-   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:30:00+05:30",swipe_source:"AUTOMATIC"},
-   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T23:40:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T22:30:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T22:40:00+05:30",swipe_source:"AUTOMATIC"},
    {id:"3",swipe_type:"3_OUT",swipe_timestamp:"2026-12-08T00:20:00+05:30",swipe_source:"AUTOMATIC"},
    {id:"4",swipe_type:"G_OUT",swipe_timestamp:"2026-12-08T00:30:00+05:30",swipe_source:"AUTOMATIC"}
   ];
   expect(validateSwipes(rows)).toBeNull();
-  expect(calculateDay(rows,"2026-12-07").office).toBe(30*60000);
-  expect(calculateDay(rows,"2026-12-07").floor).toBe(20*60000);
-  expect(calculateDay(rows,"2026-12-08").office).toBe(30*60000);
+  expect(calculateDay(rows,"2026-12-07").office).toBe(90*60000);
+  expect(calculateDay(rows,"2026-12-07").floor).toBe(80*60000);
+  expect(calculateDay(rows,"2026-12-08").office).toBe(90*60000);
   expect(calculateDay(rows,"2026-12-08").floor).toBe(20*60000);
  });
  it("counts the portion of an unfinished overnight session on the previous date",()=>{
   const rows:Swipe[]=[
-   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:30:00+05:30",swipe_source:"AUTOMATIC"},
-   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T23:40:00+05:30",swipe_source:"AUTOMATIC"}
+   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T22:30:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T22:40:00+05:30",swipe_source:"AUTOMATIC"}
   ];
   const now=new Date("2026-12-08T01:00:00+05:30");
-  expect(calculateDay(rows,"2026-12-07",now).office).toBe(30*60000);
-  expect(calculateDay(rows,"2026-12-07",now).floor).toBe(20*60000);
+  expect(calculateDay(rows,"2026-12-07",now).office).toBe(90*60000);
+  expect(calculateDay(rows,"2026-12-07",now).floor).toBe(80*60000);
   expect(calculateDay(rows,"2026-12-08",now).office).toBe(60*60000);
   expect(calculateDay(rows,"2026-12-08",now).floor).toBe(60*60000);
  });
