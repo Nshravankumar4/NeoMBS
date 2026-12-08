@@ -91,8 +91,13 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
   const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
   return {office,floor,breakMs,openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
 }
+export function requiredOfficeTime(t:DayTotals):number {
+  // Any break allowance over 60 minutes must be made up by extending the
+  // first-G-IN to final-G-OUT attendance span. Extra floor time credits break.
+  return OFFICE_TARGET+Math.max(0,t.breakMs-60*60_000);
+}
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
-  const officeLeft=Math.max(0,OFFICE_TARGET-t.office),floorLeft=Math.max(0,FLOOR_TARGET-t.floor),remaining=Math.max(officeLeft,floorLeft);
+  const officeLeft=Math.max(0,requiredOfficeTime(t)-t.office),floorLeft=Math.max(0,FLOOR_TARGET-t.floor),remaining=Math.max(officeLeft,floorLeft);
   if(remaining===0)return {time:null,remaining:0,note:t.openOffice?"Both targets completed. Record G OUT when you physically leave.":"Both targets completed for this day."};
   const note=t.openFloor?"Estimate assumes you continue on the 3rd floor.":t.openOffice?"Estimate assumes you move to the 3rd floor now.":"Estimate assumes you enter the office and start on the 3rd floor now.";
   return {time:new Date(now.getTime()+remaining),remaining,note};
