@@ -55,5 +55,22 @@ describe("attendance engine",()=>{
   expect(isGInAllowed("2026-12-07T23:00:00+05:30")).toBe(false);
   expect(validateSwipes([{id:"a",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T23:00:00+05:30",swipe_source:"MANUAL"}])).toContain("01:00 AM");
  });
- it("rejects duplicate timestamps",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:00")])).toContain("same timestamp"));
+ it("allows simultaneous ground and third-floor entry and exit swipes",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","G_OUT","12:30"),row("5","G_IN","13:00"),row("6","3_IN","13:00"),row("7","3_OUT","18:00"),row("8","G_OUT","18:00")];
+  const totals=calculateDay(rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));
+  expect(validateSwipes(rows)).toBeNull();
+  expect(totals.office).toBe(9*3600000);
+  expect(totals.floor).toBe(8*3600000);
+  expect(totals.breakMs).toBe(3600000);
+ });
+ it("credits extra third-floor time toward the one-hour break allowance",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","12:45"),row("5","3_OUT","18:00"),row("6","G_OUT","18:00")];
+  const totals=calculateDay(rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));
+  expect(totals.office).toBe(9*3600000);
+  expect(totals.floor).toBe(8*3600000+15*60000);
+  expect(totals.breakMs).toBe(3600000);
+ });
+ it("rejects duplicate timestamps for the same swipe action",()=>{
+  expect(validateSwipes([row("1","G_IN","09:00"),row("2","G_IN","09:00")])).toContain("valid entry/exit pair");
+ });
 });
