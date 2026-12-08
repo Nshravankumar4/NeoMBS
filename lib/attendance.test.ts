@@ -10,6 +10,13 @@ describe("attendance engine",()=>{
  });
  it("rejects leaving office while still on third floor",()=>expect(validateSwipes([row("1","G_IN","09:00"),row("2","3_IN","09:01"),row("3","G_OUT","18:00")])).toContain("3 OUT"));
  it("supports multiple office and floor sessions",()=>expect(validateSwipes([row("1","G_IN","08:00"),row("2","3_IN","08:01"),row("3","3_OUT","12:00"),row("4","G_OUT","12:01"),row("5","G_IN","13:00"),row("6","3_IN","13:01"),row("7","3_OUT","18:00"),row("8","G_OUT","18:01")])).toBeNull());
+ it("counts time between a temporary G OUT and the next G IN as break within the first-to-last office span",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:05"),row("3","3_OUT","12:00"),row("4","G_OUT","12:05"),row("5","G_IN","12:35"),row("6","3_IN","12:40"),row("7","3_OUT","17:45"),row("8","G_OUT","17:50")];
+  const t=calculateDay(rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));
+  expect(t.office).toBe(8*3600000+50*60000);
+  expect(t.floor).toBe(8*3600000);
+  expect(t.breakMs).toBe(50*60000);
+ });
  it("calculates projected exit based on the larger remaining target",()=>{const t={office:8*3600000,floor:7*3600000,breakMs:3600000,openOffice:null,openFloor:null,rows:[]};const now=new Date("2026-12-07T10:00:00Z");expect(expectedExit(t,now).remaining).toBe(3600000);});
  it("groups timestamps by India date, not UTC date",()=>{const s=row("1","G_IN","23:30");expect(istDateForTest(s.swipe_timestamp)).toBe("2026-12-07");});
  it("allows an office session to cross IST midnight and splits time into each date",()=>{
