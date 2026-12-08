@@ -45,11 +45,11 @@ export function isGInAllowed(timestamp: string | Date): boolean {
   return minutes >= 60 && minutes < 23 * 60;
 }
 export function validateSwipes(input: Swipe[]): string | null {
-  const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
+  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};\n  const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
   let office=false,floor=false,last=-1;
   for(const s of sorted){
     const ts=Date.parse(s.swipe_timestamp);if(!Number.isFinite(ts))return "Invalid swipe timestamp.";
-    if(ts===last)return "Two swipes cannot have the same timestamp.";last=ts;
+    if(ts===last){const same=sorted.filter(x=>Date.parse(x.swipe_timestamp)===ts);if(same.length>2||same.filter(x=>x.swipe_type===s.swipe_type).length>1)return "Only a valid entry/exit pair can share the same timestamp.";}last=ts;
     if(s.swipe_type==="G_IN"){if(!isGInAllowed(s.swipe_timestamp))return "G IN is allowed only from 01:00 AM (inclusive) until 11:00 PM (exclusive) India Standard Time.";if(office)return "G IN rejected: already inside the office.";office=true;}
     if(s.swipe_type==="G_OUT"){if(!office)return "G OUT rejected: record G IN first.";if(floor)return "G OUT rejected: record 3 OUT first.";office=false;}
     if(s.swipe_type==="3_IN"){if(!office)return "3 IN rejected: enter the office first.";if(floor)return "3 IN rejected: already on the 3rd floor.";floor=true;}
@@ -59,7 +59,7 @@ export function validateSwipes(input: Swipe[]): string | null {
 }
 export type DayTotals={office:number;floor:number;breakMs:number;openOffice:string|null;openFloor:string|null;rows:Swipe[]};
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
-  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
+  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};\n  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
   const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
   let floor=0,openOffice:string|null=null,openFloor:string|null=null;
   const officeIntervals:{start:number;end:number}[]=[];
