@@ -70,6 +70,47 @@ describe("attendance engine",()=>{
   expect(totals.floor).toBe(8*3600000+15*60000);
   expect(totals.breakMs).toBe(3600000);
  });
+ it("keeps the expected exit steady during a temporary outside break",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","G_OUT","12:30")];
+  const at1245=calculateDay(rows,"2026-12-07",new Date("2026-12-07T12:45:00+05:30"));
+  expect(at1245.office).toBe(3.5*3600000);
+  expect(at1245.floor).toBe(3*3600000);
+  expect(expectedExit(at1245,new Date("2026-12-07T12:45:00+05:30")).time?.toISOString()).toBe(new Date("2026-12-07T18:00:00+05:30").toISOString());
+  const at1315=calculateDay(rows,"2026-12-07",new Date("2026-12-07T13:15:00+05:30"));
+  expect(at1315.office).toBe(3.5*3600000);
+  expect(expectedExit(at1315,new Date("2026-12-07T13:15:00+05:30")).time?.toISOString()).toBe(new Date("2026-12-07T18:15:00+05:30").toISOString());
+ });
+ it("freezes completed attendance after final G OUT when checked later",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","G_OUT","12:30"),row("5","G_IN","13:00"),row("6","3_IN","13:00"),row("7","3_OUT","18:00"),row("8","G_OUT","18:00")];
+  const now=new Date("2026-12-07T20:00:00+05:30"),totals=calculateDay(rows,"2026-12-07",now);
+  expect(totals.office).toBe(9*3600000);
+  expect(totals.floor).toBe(8*3600000);
+  expect(totals.breakMs).toBe(3600000);
+  expect(expectedExit(totals,now)).toMatchObject({time:null,remaining:0});
+ });
+ it("keeps recorded totals frozen after an early final G OUT",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","G_OUT","12:30")];
+  const now=new Date("2026-12-07T20:00:00+05:30"),totals=calculateDay(rows,"2026-12-07",now);
+  expect(totals.office).toBe(3.5*3600000);
+  expect(totals.floor).toBe(3*3600000);
+  expect(totals.breakMs).toBe(30*60000);
+  expect(expectedExit(totals,now).remaining).toBe(5*3600000);
+ });
+ it("does not apply a live outside projection to a past date",()=>{
+  const rows=[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","G_OUT","12:30")];
+  const now=new Date("2026-12-08T20:00:00+05:30"),totals=calculateDay(rows,"2026-12-07",now);
+  expect(totals.office).toBe(3.5*3600000);
+  expect(expectedExit(totals,now).remaining).toBe(5.5*3600000);
+ });
+ it("checks the four floor/break combinations against the independent targets",()=>{
+  const cases=[
+   {name:"8h floor and 1h break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","13:00"),row("5","3_OUT","18:00"),row("6","G_OUT","18:00")],office:9*3600000,floor:8*3600000,remaining:0},
+   {name:"8h floor and 1h15 break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","13:15"),row("5","3_OUT","18:15"),row("6","G_OUT","18:15")],office:9.25*3600000,floor:8*3600000,remaining:0},
+   {name:"8h15 floor and 45m break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","12:45"),row("5","3_OUT","18:00"),row("6","G_OUT","18:00")],office:9*3600000,floor:8.25*3600000,remaining:0},
+   {name:"8h floor and 30m break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","12:30"),row("5","3_OUT","17:30"),row("6","G_OUT","17:30")],office:8.5*3600000,floor:8*3600000,remaining:30*60000}
+  ];
+  for(const c of cases){const totals=calculateDay(c.rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));expect(totals.office,c.name).toBe(c.office);expect(totals.floor,c.name).toBe(c.floor);expect(expectedExit(totals,new Date("2026-12-07T18:00:00+05:30")).remaining,c.name).toBe(c.remaining);}
+ });
  it("rejects duplicate timestamps for the same swipe action",()=>{
   expect(validateSwipes([row("1","G_IN","09:00"),row("2","G_IN","09:00")])).toContain("valid entry/exit pair");
  });

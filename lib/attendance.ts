@@ -96,10 +96,35 @@ export function requiredOfficeTime(t:DayTotals):number {
   // first-G-IN to final-G-OUT attendance span. Extra floor time credits break.
   return OFFICE_TARGET+Math.max(0,t.breakMs-60*60_000);
 }
+/**
+ * Office span used only for a live exit projection.
+ * Recorded totals remain frozen after G OUT. While today's G OUT may be a
+ * temporary outside break, project the first-G-IN-to-now span until the user
+ * returns. If both targets were already complete at the last G OUT, freeze
+ * the projection too: that was the final logout.
+ */
+export function projectedOfficeSpan(t: DayTotals,now=new Date()): number {
+  if(t.openOffice) return t.office;
+  const today=istDate(now);
+  const firstIn=t.rows.find(s=>s.swipe_type==="G_IN");
+  const lastOut=[...t.rows].reverse().find(s=>s.swipe_type==="G_OUT");
+  if(!firstIn||!lastOut||today!==istDate(firstIn.swipe_timestamp)) return t.office;
+  const nowMs=now.getTime(),firstMs=Date.parse(firstIn.swipe_timestamp),lastMs=Date.parse(lastOut.swipe_timestamp);
+  if(!Number.isFinite(firstMs)||!Number.isFinite(lastMs)||nowMs<lastMs) return t.office;
+  const alreadyComplete=t.office>=requiredOfficeTime(t)&&t.floor>=FLOOR_TARGET;
+  if(alreadyComplete) return t.office;
+  return clippedDuration(firstMs,nowMs,today);
+}
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
-  const officeLeft=Math.max(0,requiredOfficeTime(t)-t.office),floorLeft=Math.max(0,FLOOR_TARGET-t.floor),remaining=Math.max(officeLeft,floorLeft);
+  const officeSpan=projectedOfficeSpan(t,now);
+  // These two independent deficits are equivalent to requiredOfficeTime()
+  // when breakMs is derived from the same office span. Using the fixed
+  // 9h/8h deficits here also avoids reusing a frozen break value mid-break.
+  const officeLeft=Math.max(0,OFFICE_TARGET-officeSpan);
+  const floorLeft=Math.max(0,FLOOR_TARGET-t.floor);
+  const remaining=Math.max(officeLeft,floorLeft);
   if(remaining===0)return {time:null,remaining:0,note:t.openOffice?"Both targets completed. Record G OUT when you physically leave.":"Both targets completed for this day."};
-  const note=t.openFloor?"Estimate assumes you continue on the 3rd floor.":t.openOffice?"Estimate assumes you move to the 3rd floor now.":"Estimate assumes you enter the office and start on the 3rd floor now.";
+  const note=t.openFloor?"Estimate assumes you continue on the 3rd floor.":t.openOffice?"Estimate assumes you move to the 3rd floor now.":"Estimate assumes you return to the office and resume 3rd-floor work now.";
   return {time:new Date(now.getTime()+remaining),remaining,note};
 }
 export function formatDuration(ms:number):string {

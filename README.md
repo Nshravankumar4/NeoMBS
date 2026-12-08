@@ -6,7 +6,7 @@ Next.js 15 + React + TypeScript + Supabase + Vercel. All business-day grouping a
 - Supabase email/password authentication, sign-up, login, password-reset email and logout.
 - Four swipe actions (G IN, G OUT, 3 IN, 3 OUT) with immediate timestamp capture.
 - Database-level chronological swipe validation, including protection against duplicate and invalid sequences.
-- 9-hour office target, 8-hour third-floor target and break = office minus third-floor time.
+- 9-hour office-span target, 8-hour third-floor target and a 1-hour break allowance; extra third-floor time offsets a shorter break and excess break extends the required span.
 - Live session duration, remaining target time and conditional expected-exit estimate.
 - Monthly calendar, selected-day history, weekly/monthly/all-date reports.
 - Manual missed-swipe entry/edit, confirmed deletion and database audit trigger.
@@ -39,10 +39,10 @@ Vercel should detect Next.js automatically. Use the default Next.js build comman
 ## Attendance rules
 - Every valid G IN/G OUT pair contributes to office presence.
 - Every valid 3 IN/3 OUT pair contributes to third-floor presence.
-- Third-floor time is a subset of office time; break/away-from-floor is office minus floor.
+- Third-floor time is a subset of the first-G-IN-to-last-G-OUT office span. The 1-hour break allowance is credited against time away from the 3rd floor; third-floor time beyond 8 hours offsets break time.
 - 3 IN requires being inside the office; G OUT requires closing an active third-floor session first.
 - Multiple sessions per day are supported. Daily sessions are grouped by the India calendar date.
-- Expected exit is a projection, not a guarantee: it assumes the remaining target time can be completed continuously on the 3rd floor. If outside, it assumes office entry and third-floor work can start immediately.
+- Recorded office and break totals stop at the final G OUT. While today has an incomplete session and the user is temporarily outside between G OUT and G IN, the expected-exit projection includes the ongoing gap through the current time without changing recorded totals. If both targets were already complete at G OUT, totals and completion status remain frozen. The estimate assumes the user returns and completes remaining work continuously on the 3rd floor.
 - Manual time entry accepts `hh:mm AM/PM`, for example `01:30 PM`.
 
 ## Tests
