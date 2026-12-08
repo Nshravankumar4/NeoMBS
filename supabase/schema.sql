@@ -27,7 +27,7 @@ create policy "Users manage own swipes" on public.attendance_swipes for all to a
 drop policy if exists "Users read own audit" on public.attendance_audit_logs;
 create policy "Users read own audit" on public.attendance_audit_logs for select to authenticated using(auth.uid()=user_id);
 create or replace function public.validate_attendance_swipe() returns trigger language plpgsql security definer set search_path=public as $$
-declare r record; office_open boolean:=false; floor_open boolean:=false; last_time timestamptz:=null;
+declare r record; office_open boolean:=false; floor_open boolean:=false;
 begin
  if auth.uid() is null or auth.uid()<>new.user_id then raise exception 'Not authorized for this attendance record'; end if;
  perform 1 from auth.users where id=new.user_id for update;
