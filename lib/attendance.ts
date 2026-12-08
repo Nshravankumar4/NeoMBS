@@ -61,18 +61,25 @@ export type DayTotals={office:number;floor:number;breakMs:number;openOffice:stri
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
   const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp));
   const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
-  let office=0,floor=0,openOffice:string|null=null,openFloor:string|null=null;
+  let floor=0,openOffice:string|null=null,openFloor:string|null=null;
+  const officeIntervals:{start:number;end:number}[]=[];
   for(const s of all){const t=Date.parse(s.swipe_timestamp);
     if(s.swipe_type==="G_IN")openOffice=s.swipe_timestamp;
-    if(s.swipe_type==="G_OUT"&&openOffice){office+=clippedDuration(Date.parse(openOffice),t,day);openOffice=null;}
+    if(s.swipe_type==="G_OUT"&&openOffice){officeIntervals.push({start:Date.parse(openOffice),end:t});openOffice=null;}
     if(s.swipe_type==="3_IN")openFloor=s.swipe_timestamp;
     if(s.swipe_type==="3_OUT"&&openFloor){floor+=clippedDuration(Date.parse(openFloor),t,day);openFloor=null;}
   }
   const todayIst=istDate(now);
   if(day<=todayIst){
-    if(openOffice)office+=clippedDuration(Date.parse(openOffice),now.getTime(),day);
+    if(openOffice)officeIntervals.push({start:Date.parse(openOffice),end:now.getTime()});
     if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
   }
+  // Treat multiple office entries/exits on the same workday as one outer
+  // attendance span. G_OUT -> next G_IN gaps are away/break time, not removed.
+  const dayIntervals=officeIntervals.filter(x=>x.end>istDayBounds(day).start&&x.start<istDayBounds(day).end);
+  const office=dayIntervals.length
+    ? clippedDuration(Math.min(...dayIntervals.map(x=>x.start)),Math.max(...dayIntervals.map(x=>x.end)),day)
+    : 0;
   const todayRows=rows;
   // Keep an overnight session visible as active on today's dashboard,
   // while historical dates show only their own completed intervals.
