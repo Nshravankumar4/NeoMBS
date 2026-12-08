@@ -104,3 +104,5 @@ main[data-theme="light"] .selected-day-note{background:#edf4fc;color:#42566e}
  .nav-item{justify-content:center;flex-direction:column;gap:5px;padding:9px 4px;font-size:10px;line-height:1.2;text-align:center}
  .workspace-content>.panel:first-child{margin-top:0}
 }
+
+.spin{animation:neombs-spin .8s linear infinite}@keyframes neombs-spin{to{transform:rotate(360deg)}}.swipes button{transition:filter .12s ease,transform .12s ease}.swipes button:active:not(:disabled){transform:scale(.98);filter:brightness(1.12)}
