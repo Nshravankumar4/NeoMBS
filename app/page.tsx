@@ -16,7 +16,7 @@ function App(){
  useEffect(()=>{if(!db){setLoading(false);setError("Supabase setup is required. Follow the setup instructions in README.md, run supabase/schema.sql and add the two NEXT_PUBLIC_SUPABASE values to Vercel.");return;}
   // INITIAL_SESSION is the single source of truth; avoid a parallel getSession()
   // request that used to trigger a second full attendance load.
-  const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY")setResetSession(true);const u=session?.user||null;setUser(u?{id:u.id,email:u.email}:null);if(u){if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="TOKEN_REFRESHED")void load(u.id);}else{setSwipes([]);setAuditRows([]);}if(event==="INITIAL_SESSION")setLoading(false);});
+  const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY")setResetSession(true);const u=session?.user||null;setUser(u?{id:u.id,email:u.email}:null);if(u){if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="TOKEN_REFRESHED"){queueMicrotask(()=>{void load(u.id).finally(()=>setLoading(false));});}}else{setSwipes([]);setAuditRows([]);setLoading(false);}});
   return()=>subscription.unsubscribe();
  },[db,load]);
  useEffect(()=>{const id=setInterval(()=>setNowTick(Date.now()),1000);return()=>clearInterval(id)},[]);
