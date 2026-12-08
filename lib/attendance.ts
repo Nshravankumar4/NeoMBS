@@ -45,7 +45,8 @@ export function isGInAllowed(timestamp: string | Date): boolean {
   return minutes >= 60 && minutes < 23 * 60;
 }
 export function validateSwipes(input: Swipe[]): string | null {
-  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};\n  const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
+  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};
+  const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
   let office=false,floor=false,last=-1;
   for(const s of sorted){
     const ts=Date.parse(s.swipe_timestamp);if(!Number.isFinite(ts))return "Invalid swipe timestamp.";
@@ -59,7 +60,8 @@ export function validateSwipes(input: Swipe[]): string | null {
 }
 export type DayTotals={office:number;floor:number;breakMs:number;openOffice:string|null;openFloor:string|null;rows:Swipe[]};
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
-  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};\n  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
+  const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};
+  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
   const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
   let floor=0,openOffice:string|null=null,openFloor:string|null=null;
   const officeIntervals:{start:number;end:number}[]=[];
@@ -85,11 +87,13 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
   // while historical dates show only their own completed intervals.
   const openOfficeForDay=day===todayIst?openOffice:null;
   const openFloorForDay=day===todayIst?openFloor:null;
-  return {office,floor,breakMs:Math.max(0,office-floor),openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
+  // Extra 3rd-floor time beyond 8h is credited toward the 1h break allowance.
+  const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
+  return {office,floor,breakMs,openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
 }
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
   const officeLeft=Math.max(0,OFFICE_TARGET-t.office),floorLeft=Math.max(0,FLOOR_TARGET-t.floor),remaining=Math.max(officeLeft,floorLeft);
-  if(remaining===0)return {time:now,remaining:0,note:"Both targets completed. You can log out now."};
+  if(remaining===0)return {time:null,remaining:0,note:t.openOffice?"Both targets completed. Record G OUT when you physically leave.":"Both targets completed for this day."};
   const note=t.openFloor?"Estimate assumes you continue on the 3rd floor.":t.openOffice?"Estimate assumes you move to the 3rd floor now.":"Estimate assumes you enter the office and start on the 3rd floor now.";
   return {time:new Date(now.getTime()+remaining),remaining,note};
 }
