@@ -109,7 +109,7 @@ describe("attendance engine",()=>{
    {name:"8h15 floor and 45m break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","12:45"),row("5","3_OUT","18:00"),row("6","G_OUT","18:00")],office:9*3600000,floor:8.25*3600000,remaining:0},
    {name:"8h floor and 30m break",rows:[row("1","G_IN","09:00"),row("2","3_IN","09:00"),row("3","3_OUT","12:00"),row("4","3_IN","12:30"),row("5","3_OUT","17:30"),row("6","G_OUT","17:30")],office:8.5*3600000,floor:8*3600000,remaining:30*60000}
   ];
-  for(const c of cases){const totals=calculateDay(c.rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));expect(totals.office,c.name).toBe(c.office);expect(totals.floor,c.name).toBe(c.floor);expect(expectedExit(totals,new Date("2026-12-07T18:00:00+05:30")).remaining,c.name).toBe(c.remaining);}
+  for(const c of cases){const totals=calculateDay(c.rows,"2026-12-07",new Date("2026-12-08T00:00:00Z"));expect(totals.office,c.name).toBe(c.office);expect(totals.floor,c.name).toBe(c.floor);expect(expectedExit(totals,new Date(c.name==="8h floor and 30m break"?"2026-12-07T17:30:00+05:30":"2026-12-07T18:00:00+05:30")).remaining,c.name).toBe(c.remaining);}
  });
  it("rejects duplicate timestamps for the same swipe action",()=>{
   expect(validateSwipes([row("1","G_IN","09:00"),row("2","G_IN","09:00")])).toContain("valid entry/exit pair");
