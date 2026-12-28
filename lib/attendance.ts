@@ -74,7 +74,6 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
   const todayIst=istDate(now),bounds=istDayBounds(day);
   const dayEnd=day===todayIst?Math.min(now.getTime(),bounds.end):bounds.end;
   let officeOpen=false,floorOpen=false,currentDay="";
-  let officeStart:number|null=null,firstIn:number|null=null,lastOut:number|null=null;
   let floor=0,openOffice:string|null=null,openFloor:string|null=null;
   for(const s of all){
     const ts=Date.parse(s.swipe_timestamp);
@@ -84,17 +83,15 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
     // fresh entry exists, a genuinely open overnight session carries over.
     if(swipeDay!==currentDay){
       if(currentDay && swipeDay!==currentDay && s.swipe_type==="G_IN"){
-        officeOpen=false;floorOpen=false;officeStart=null;firstIn=null;lastOut=null;
+        officeOpen=false;floorOpen=false;
         openOffice=null;openFloor=null;
       }
       currentDay=swipeDay;
     }
     if(s.swipe_type==="G_IN"){
-      if(!officeOpen){officeOpen=true;officeStart=ts;openOffice=s.swipe_timestamp;}
-      if(swipeDay===day&&firstIn===null)firstIn=ts;
+      if(!officeOpen){officeOpen=true;openOffice=s.swipe_timestamp;}
     } else if(s.swipe_type==="G_OUT"&&officeOpen){
-      if(swipeDay===day)lastOut=ts;
-      officeOpen=false;officeStart=null;openOffice=null;
+      officeOpen=false;openOffice=null;
     }
     if(s.swipe_type==="3_IN"&&!floorOpen){floorOpen=true;openFloor=s.swipe_timestamp;}
     else if(s.swipe_type==="3_OUT"&&floorOpen){
