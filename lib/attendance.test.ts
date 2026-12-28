@@ -114,4 +114,18 @@ describe("attendance engine",()=>{
  it("rejects duplicate timestamps for the same swipe action",()=>{
   expect(validateSwipes([row("1","G_IN","09:00"),row("2","G_IN","09:00")])).toContain("valid entry/exit pair");
  });
+
+ it("starts a clean day when a new IST-day G IN follows an unfinished prior-day session",()=>{
+  const rows:Swipe[]=[
+   {id:"1",swipe_type:"G_IN",swipe_timestamp:"2026-12-07T09:00:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"2",swipe_type:"3_IN",swipe_timestamp:"2026-12-07T09:05:00+05:30",swipe_source:"AUTOMATIC"},
+   {id:"3",swipe_type:"G_IN",swipe_timestamp:"2026-12-08T09:00:00+05:30",swipe_source:"AUTOMATIC"}
+  ];
+  const t=calculateDay(rows,"2026-12-08",new Date("2026-12-08T10:00:00+05:30"));
+  expect(t.rows).toHaveLength(1);
+  expect(t.office).toBe(60*60000);
+  expect(t.floor).toBe(0);
+  expect(t.openOffice).toBe("2026-12-08T09:00:00+05:30");
+  expect(validateSwipes(rows)).toBeNull();
+ });
 });
