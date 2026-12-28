@@ -84,7 +84,11 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
     if(openOffice)officeIntervals.push({start:Date.parse(openOffice),end:now.getTime()});
     if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
   }
-  const office=officeIntervals.reduce((sum,x)=>sum+clippedDuration(x.start,x.end,day),0);
+  // Office time is the first G IN to the final G OUT, including any
+  // G OUT -> next G IN gaps as part of the daily office span.
+  const office=officeIntervals.length
+    ? clippedDuration(Math.min(...officeIntervals.map(x=>x.start)),Math.max(...officeIntervals.map(x=>x.end)),day)
+    : 0;
   const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
   return {office,floor,breakMs,openOffice:day===todayIst?openOffice:null,openFloor:day===todayIst?openFloor:null,rows};
 }
