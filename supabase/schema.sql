@@ -40,7 +40,12 @@ begin
  loop
   row_day:=(r.swipe_timestamp at time zone 'Asia/Kolkata')::date;
   if current_day is distinct from row_day then
-   current_day:=row_day; office_open:=false; floor_open:=false;
+   -- Preserve valid overnight exits; a fresh G IN on a later IST date
+   -- abandons the previous unclosed session and starts a clean day.
+   if current_day is not null and r.swipe_type='G_IN' then
+    office_open:=false; floor_open:=false;
+   end if;
+   current_day:=row_day;
   end if;
   if r.swipe_type='G_IN' and (
    (r.swipe_timestamp at time zone 'Asia/Kolkata')::time < time '01:00'
