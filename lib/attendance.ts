@@ -47,9 +47,13 @@ export function isGInAllowed(timestamp: string | Date): boolean {
 export function validateSwipes(input: Swipe[]): string | null {
   const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};
   const sorted=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
-  let office=false,floor=false,last=-1;
+  let office=false,floor=false,last=-1,currentDay="";
   for(const s of sorted){
     const ts=Date.parse(s.swipe_timestamp);if(!Number.isFinite(ts))return "Invalid swipe timestamp.";
+    const swipeDay=istDate(s.swipe_timestamp);
+    // Attendance sessions are day-scoped in IST. A missed swipe yesterday
+    // must never lock today's G IN or enable today's G OUT.
+    if(swipeDay!==currentDay){currentDay=swipeDay;office=false;floor=false;}
     if(ts===last){const same=sorted.filter(x=>Date.parse(x.swipe_timestamp)===ts);if(same.length>2||same.filter(x=>x.swipe_type===s.swipe_type).length>1)return "Only a valid entry/exit pair can share the same timestamp.";}last=ts;
     if(s.swipe_type==="G_IN"){if(!isGInAllowed(s.swipe_timestamp))return "G IN is allowed only from 01:00 AM (inclusive) until 11:00 PM (exclusive) India Standard Time.";if(office)return "G IN rejected: already inside the office.";office=true;}
     if(s.swipe_type==="G_OUT"){if(!office)return "G OUT rejected: record G IN first.";if(floor)return "G OUT rejected: record 3 OUT first.";office=false;}
@@ -61,35 +65,28 @@ export function validateSwipes(input: Swipe[]): string | null {
 export type DayTotals={office:number;floor:number;breakMs:number;openOffice:string|null;openFloor:string|null;rows:Swipe[]};
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
   const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};
-  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
-  const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
+  // Calculate only this IST calendar day's state. Never carry an unfinished
+  // session from yesterday into today's swipe buttons or timers.
+  const rows=input
+    .filter(s=>istDate(s.swipe_timestamp)===day)
+    .sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
   let floor=0,openOffice:string|null=null,openFloor:string|null=null;
   const officeIntervals:{start:number;end:number}[]=[];
-  for(const s of all){const t=Date.parse(s.swipe_timestamp);
+  for(const s of rows){
+    const t=Date.parse(s.swipe_timestamp);
     if(s.swipe_type==="G_IN")openOffice=s.swipe_timestamp;
     if(s.swipe_type==="G_OUT"&&openOffice){officeIntervals.push({start:Date.parse(openOffice),end:t});openOffice=null;}
     if(s.swipe_type==="3_IN")openFloor=s.swipe_timestamp;
     if(s.swipe_type==="3_OUT"&&openFloor){floor+=clippedDuration(Date.parse(openFloor),t,day);openFloor=null;}
   }
   const todayIst=istDate(now);
-  if(day<=todayIst){
+  if(day===todayIst){
     if(openOffice)officeIntervals.push({start:Date.parse(openOffice),end:now.getTime()});
     if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
   }
-  // Treat multiple office entries/exits on the same workday as one outer
-  // attendance span. G_OUT -> next G_IN gaps are away/break time, not removed.
-  const dayIntervals=officeIntervals.filter(x=>x.end>istDayBounds(day).start&&x.start<istDayBounds(day).end);
-  const office=dayIntervals.length
-    ? clippedDuration(Math.min(...dayIntervals.map(x=>x.start)),Math.max(...dayIntervals.map(x=>x.end)),day)
-    : 0;
-  const todayRows=rows;
-  // Keep an overnight session visible as active on today's dashboard,
-  // while historical dates show only their own completed intervals.
-  const openOfficeForDay=day===todayIst?openOffice:null;
-  const openFloorForDay=day===todayIst?openFloor:null;
-  // Extra 3rd-floor time beyond 8h is credited toward the 1h break allowance.
+  const office=officeIntervals.reduce((sum,x)=>sum+clippedDuration(x.start,x.end,day),0);
   const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
-  return {office,floor,breakMs,openOffice:openOfficeForDay,openFloor:openFloorForDay,rows:todayRows};
+  return {office,floor,breakMs,openOffice:day===todayIst?openOffice:null,openFloor:day===todayIst?openFloor:null,rows};
 }
 export function requiredOfficeTime(t:DayTotals):number {
   // Any break allowance over 60 minutes must be made up by extending the
