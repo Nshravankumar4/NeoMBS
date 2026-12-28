@@ -33,8 +33,10 @@ export function localDateTimeToIso(date: string,time: string): string {
   if(!m || !t) throw new Error("Enter a valid date and time, e.g. 01:30 PM.");
   const y=Number(m[1]),mo=Number(m[2]),day=Number(m[3]),check=new Date(Date.UTC(y,mo-1,day));
   if(check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==day) throw new Error("Enter a real calendar date.");
-  let h=Number(t[1])%12;if(t[3].toUpperCase()==="PM")h+=12;
-  const utc=Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]),h,Number(t[2]))-330*60000;
+  const hour=Number(t[1]),minute=Number(t[2]);
+  if(hour<1||hour>12||minute>59) throw new Error("Enter a valid 12-hour time between 01:00 and 12:59.");
+  let h=hour%12;if(t[3].toUpperCase()==="PM")h+=12;
+  const utc=Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]),h,minute)-330*60000;
   return new Date(utc).toISOString();
 }
 export function isGInAllowed(timestamp: string | Date): boolean {
@@ -100,26 +102,39 @@ export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTota
     }
   }
   if(floorOpen&&openFloor) floor+=clippedDuration(Date.parse(openFloor),dayEnd,day);
-  // Reconstruct the office interval relevant to this IST date. A previous
-  // day's open session contributes only when it truly remains open overnight;
-  // a new-day G IN resets that stale session before today's totals begin.
-  let office=0,activeStart:number|null=null,activeDay="";
+  // Office time is the complete first-G-IN to final-G-OUT span for each
+  // attendance day, including temporary G-OUT -> G-IN gaps. A fresh G IN on
+  // the next IST date starts a new day; a genuinely overnight session carries
+  // across midnight and is clipped into each calendar day.
+  const officeSpans:Array<{start:number;end:number}>=[];
+  let spanStart:number|null=null,spanDay:string|null=null,spanEnd:number|null=null,spanOpen=false;
   for(const s of all){
     const ts=Date.parse(s.swipe_timestamp);
     if(!Number.isFinite(ts)) continue;
     const swipeDay=istDate(s.swipe_timestamp);
-    if(swipeDay!==activeDay&&activeDay&&swipeDay!==activeDay&&s.swipe_type==="G_IN"){
-      activeStart=null;
-    }
-    activeDay=swipeDay;
-    if(s.swipe_type==="G_IN"&&!activeStart) activeStart=ts;
-    if(s.swipe_type==="G_OUT"&&activeStart){
-      office+=clippedDuration(activeStart,ts,day);
-      activeStart=null;
+    if(s.swipe_type==="G_IN"){
+      if(spanDay!==null&&swipeDay!==spanDay){
+        const end=spanOpen?istDayBounds(spanDay).end:spanEnd;
+        if(spanStart!==null&&end!==null) officeSpans.push({start:spanStart,end});
+        spanStart=null;spanEnd=null;spanOpen=false;spanDay=null;
+      }
+      if(spanDay===null){spanDay=swipeDay;spanStart=ts;}
+      spanOpen=true;
+      spanEnd=null;
+    } else if(s.swipe_type==="G_OUT"&&spanOpen){
+      spanOpen=false;
+      spanEnd=ts;
     }
   }
-  if(activeStart!==null) office+=clippedDuration(activeStart,dayEnd,day);
-  const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
+  if(spanStart!==null&&spanDay!==null){
+    const end=spanOpen?now.getTime():spanEnd;
+    if(end!==null) officeSpans.push({start:spanStart,end});
+  }
+  const office=officeSpans.reduce((total,span)=>total+clippedDuration(span.start,span.end,day),0);
+  // Break is the non-3rd-floor portion of the full office span. Counting all
+  // floor time (not capping it at eight hours) lets extra floor time offset
+  // breaks, as required by the attendance policy.
+  const breakMs=Math.max(0,office-floor);
   const targetOpen=day===todayIst&&officeOpen;
   return {office,floor,breakMs,openOffice:targetOpen?openOffice:null,openFloor:day===todayIst&&floorOpen?openFloor:null,rows};
 }
