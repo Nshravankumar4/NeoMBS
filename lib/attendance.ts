@@ -69,36 +69,26 @@ export function validateSwipes(input: Swipe[]): string | null {
 export type DayTotals={office:number;floor:number;breakMs:number;openOffice:string|null;openFloor:string|null;rows:Swipe[]};
 export function calculateDay(input: Swipe[],day: string,now=new Date()): DayTotals {
   const priority:Record<SwipeType,number>={G_IN:0,"3_OUT":1,"3_IN":2,G_OUT:3};
-  const all=[...input].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
-  const rows=all.filter(s=>istDate(s.swipe_timestamp)===day);
+  // Each IST calendar day is calculated independently. An unfinished swipe
+  // from yesterday must never create today's office/floor timer or block G IN.
+  const rows=input.filter(s=>istDate(s.swipe_timestamp)===day)
+    .sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)||priority[a.swipe_type]-priority[b.swipe_type]);
+  const todayIst=istDate(now),bounds=istDayBounds(day);
+  let officeOpen=false,floorOpen=false,firstIn:number|null=null,lastOut:number|null=null;
   let floor=0,openOffice:string|null=null,openFloor:string|null=null;
-  const officeIntervals:{start:number;end:number}[]=[];
-  for(const s of all){const t=Date.parse(s.swipe_timestamp);
-    if(s.swipe_type==="G_IN")openOffice=s.swipe_timestamp;
-    if(s.swipe_type==="G_OUT"&&openOffice){officeIntervals.push({start:Date.parse(openOffice),end:t});openOffice=null;}
-    if(s.swipe_type==="3_IN")openFloor=s.swipe_timestamp;
-    if(s.swipe_type==="3_OUT"&&openFloor){floor+=clippedDuration(Date.parse(openFloor),t,day);openFloor=null;}
-  }
-  const todayIst=istDate(now);
-  if(day<=todayIst){
-    if(openOffice)officeIntervals.push({start:Date.parse(openOffice),end:now.getTime()});
-    if(openFloor)floor+=clippedDuration(Date.parse(openFloor),now.getTime(),day);
-  }
-  const dayIntervals=officeIntervals.filter(x=>x.end>istDayBounds(day).start&&x.start<istDayBounds(day).end);
-  const office=dayIntervals.length
-    ? clippedDuration(Math.min(...dayIntervals.map(x=>x.start)),Math.max(...dayIntervals.map(x=>x.end)),day)
-    : 0;
-  // Swipe controls reflect only today's own entries, not an unfinished
-  // overnight session from a previous date.
-  let dayOffice:string|null=null,dayFloor:string|null=null;
   for(const s of rows){
-    if(s.swipe_type==="G_IN")dayOffice=s.swipe_timestamp;
-    if(s.swipe_type==="G_OUT")dayOffice=null;
-    if(s.swipe_type==="3_IN")dayFloor=s.swipe_timestamp;
-    if(s.swipe_type==="3_OUT")dayFloor=null;
+    const ts=Date.parse(s.swipe_timestamp);
+    if(s.swipe_type==="G_IN"){officeOpen=true;openOffice=s.swipe_timestamp;if(firstIn===null)firstIn=ts;}
+    if(s.swipe_type==="G_OUT"&&officeOpen){officeOpen=false;openOffice=null;lastOut=ts;}
+    if(s.swipe_type==="3_IN"&&!floorOpen){floorOpen=true;openFloor=s.swipe_timestamp;}
+    if(s.swipe_type==="3_OUT"&&floorOpen){floor+=clippedDuration(Date.parse(openFloor!),ts,day);floorOpen=false;openFloor=null;}
   }
+  const dayEnd=day===todayIst?now.getTime():bounds.end;
+  if(floorOpen&&openFloor)floor+=clippedDuration(Date.parse(openFloor),dayEnd,day);
+  const officeEnd=officeOpen?dayEnd:lastOut;
+  const office=firstIn!==null&&officeEnd!==null?clippedDuration(firstIn,officeEnd,day):0;
   const breakMs=Math.max(0,office-Math.min(floor,FLOOR_TARGET));
-  return {office,floor,breakMs,openOffice:day===todayIst?dayOffice:null,openFloor:day===todayIst?dayFloor:null,rows};
+  return {office,floor,breakMs,openOffice:day===todayIst&&officeOpen?openOffice:null,openFloor:day===todayIst&&floorOpen?openFloor:null,rows};
 }
 export function requiredOfficeTime(t:DayTotals):number {
   // Any break allowance over 60 minutes must be made up by extending the
