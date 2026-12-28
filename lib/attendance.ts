@@ -164,10 +164,12 @@ export function projectedOfficeSpan(t: DayTotals,now=new Date()): number {
 }
 export function expectedExit(t: DayTotals,now=new Date()): {time:Date|null;remaining:number;note:string} {
   const officeSpan=projectedOfficeSpan(t,now);
-  // These two independent deficits are equivalent to requiredOfficeTime()
-  // when breakMs is derived from the same office span. Using the fixed
-  // 9h/8h deficits here also avoids reusing a frozen break value mid-break.
-  const officeLeft=Math.max(0,OFFICE_TARGET-officeSpan);
+  // Recalculate break against the projected first-entry-to-now span. This
+  // matters during a temporary ground-floor exit: the live gap is still
+  // consuming the one-hour allowance even before the next G IN is recorded.
+  const projectedBreak=Math.max(0,officeSpan-t.floor);
+  const projectedOfficeTarget=OFFICE_TARGET+Math.max(0,projectedBreak-60*60_000);
+  const officeLeft=Math.max(0,projectedOfficeTarget-officeSpan);
   const floorLeft=Math.max(0,FLOOR_TARGET-t.floor);
   const remaining=Math.max(officeLeft,floorLeft);
   if(remaining===0)return {time:null,remaining:0,note:t.openOffice?"Both targets completed. Record G OUT when you physically leave.":"Both targets completed for this day."};
