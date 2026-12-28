@@ -27,7 +27,7 @@ create policy "Users manage own swipes" on public.attendance_swipes for all to a
 drop policy if exists "Users read own audit" on public.attendance_audit_logs;
 create policy "Users read own audit" on public.attendance_audit_logs for select to authenticated using(auth.uid()=user_id);
 create or replace function public.validate_attendance_swipe() returns trigger language plpgsql security definer set search_path=public as $$
-declare r record; office_open boolean:=false; floor_open boolean:=false;
+declare r record; office_open boolean:=false; floor_open boolean:=false; current_day date:=null; row_day date;
 begin
  if auth.uid() is null or auth.uid()<>new.user_id then raise exception 'Not authorized for this attendance record'; end if;
  perform 1 from auth.users where id=new.user_id for update;
@@ -38,6 +38,10 @@ begin
   ) q
   order by swipe_timestamp, case swipe_type when 'G_IN' then 0 when '3_OUT' then 1 when '3_IN' then 2 when 'G_OUT' then 3 else 4 end
  loop
+  row_day:=(r.swipe_timestamp at time zone 'Asia/Kolkata')::date;
+  if current_day is distinct from row_day then
+   current_day:=row_day; office_open:=false; floor_open:=false;
+  end if;
   if r.swipe_type='G_IN' and (
    (r.swipe_timestamp at time zone 'Asia/Kolkata')::time < time '01:00'
    or (r.swipe_timestamp at time zone 'Asia/Kolkata')::time >= time '23:00'
