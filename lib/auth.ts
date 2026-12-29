@@ -4,19 +4,20 @@ import type { NextRequest } from "next/server";
 export const SESSION_COOKIE = "neombs_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-function getCredentials() {
-  return {
-    userId: process.env.AUTH_USER_ID || "Admin",
-    password: process.env.AUTH_PASSWORD || "Shravan",
-  };
+function getCredentials(): { userId: string; password: string } | null {
+  const userId = process.env.AUTH_USER_ID?.trim();
+  const password = process.env.AUTH_PASSWORD;
+  return userId && password ? { userId, password } : null;
+}
+
+export function isAuthConfigured(): boolean {
+  return Boolean(getCredentials() && process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 32);
 }
 
 function getSecret(): string {
-  if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
-  const { userId, password } = getCredentials();
-  return createHmac("sha256", "neombs-attendance-session-key")
-    .update(`${userId}:${password}`)
-    .digest("hex");
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) throw new Error("AUTH_SECRET must be configured with at least 32 characters.");
+  return secret;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -28,7 +29,7 @@ function safeEqual(a: string, b: string): boolean {
 
 export function verifyCredentials(userId: string, password: string): boolean {
   const expected = getCredentials();
-  return safeEqual(userId.trim(), expected.userId) && safeEqual(password, expected.password);
+  return Boolean(expected && isAuthConfigured() && safeEqual(userId.trim(), expected.userId) && safeEqual(password, expected.password));
 }
 
 export function createSessionToken(userId: string): string {
@@ -39,7 +40,7 @@ export function createSessionToken(userId: string): string {
 }
 
 export function verifySessionToken(token: string | undefined): { userId: string } | null {
-  if (!token) return null;
+  if (!token || !isAuthConfigured()) return null;
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
 
@@ -54,7 +55,8 @@ export function verifySessionToken(token: string | undefined): { userId: string 
       expiresAt?: number;
     };
     if (!parsed.userId || !parsed.expiresAt || Date.now() > parsed.expiresAt) return null;
-    if (!safeEqual(parsed.userId, getCredentials().userId)) return null;
+    const credentials = getCredentials();
+    if (!credentials || !safeEqual(parsed.userId, credentials.userId)) return null;
     return { userId: parsed.userId };
   } catch {
     return null;
