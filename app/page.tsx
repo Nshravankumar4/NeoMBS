@@ -379,7 +379,7 @@ export default function App() {
     // Update UI & local cache immediately; sync to Google Sheets sequentially in background.
     setSwipes(nextSwipes);
     writeCache(nextSwipes);
-    setMessage(successMessage);
+    setMessage("Change queued — saving to Google Sheets…");
 
     pendingCountRef.current += 1;
     setPendingSaves(pendingCountRef.current);
@@ -389,6 +389,8 @@ export default function App() {
         try {
           const res = await postSheetAction(payload, AbortSignal.timeout(25000));
           setAuditStale(true);
+          if (pendingCountRef.current === 1) setMessage(successMessage);
+          else setMessage("Saved one change; syncing remaining updates…");
           if (pendingCountRef.current === 1 && res.swipes) {
             const serverSwipes = sortSwipes(res.swipes);
             setSwipes(serverSwipes);
@@ -407,6 +409,7 @@ export default function App() {
             const fresh = await fetchSheetSwipes(AbortSignal.timeout(10000));
             if (doesServerReflectMutation(fresh, payload)) {
               setAuditStale(true);
+              if (pendingCountRef.current === 1) setMessage(successMessage);
               if (pendingCountRef.current === 1) {
                 setSwipes(fresh);
                 writeCache(fresh);
@@ -563,8 +566,11 @@ export default function App() {
   }, [sortedSwipes, range, selected]);
 
   async function exportExcel() {
-    const XLSX = await import("xlsx");
-    const dates = reportDates;
+    try {
+      // Wait for queued writes so the workbook reflects the latest confirmed changes.
+      await syncQueueRef.current;
+      const XLSX = await import("xlsx");
+      const dates = reportDates;
     if (!dates.length) {
       setError("No attendance records in the selected export range.");
       return;
@@ -610,7 +616,10 @@ export default function App() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), "Daily Summary");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(details), "Swipe Details");
-    XLSX.writeFile(wb, "NeoMBS-Attendance.xlsx");
+      XLSX.writeFile(wb, "NeoMBS-Attendance.xlsx");
+    } catch (e) {
+      setError((e as Error).message || "Unable to export the attendance workbook.");
+    }
   }
 
   function selectDay(d: string) {
@@ -680,7 +689,7 @@ export default function App() {
       <SwipeActionsPanel
         isToday={isToday}
         todayDay={todayDay}
-        busy={busy}
+        busy={busy || refreshing || pendingSaves > 0}
         refreshing={refreshing}
         gInAllowed={gInAllowed}
         totals={c}
@@ -761,7 +770,7 @@ export default function App() {
               historyRows={historyRows}
               reportDates={reportDates}
               range={range}
-              busy={busy}
+              busy={busy || refreshing || pendingSaves > 0}
               auditOpen={auditOpen}
               auditLoading={auditLoading}
               auditRows={auditRows}
@@ -805,7 +814,7 @@ export default function App() {
       <ManualSwipeModal
         open={manual}
         editing={editing}
-        busy={busy}
+        busy={busy || refreshing || pendingSaves > 0}
         form={form}
         onFormChange={setForm}
         onClose={() => setManual(false)}
