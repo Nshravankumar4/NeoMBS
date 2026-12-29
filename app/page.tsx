@@ -5,6 +5,7 @@ import { ClipboardList, LayoutDashboard, Moon, Sun } from "lucide-react";
 import {
   calculateDayFromSorted,
   expectedExit,
+  findUnclosedPriorDay,
   FLOOR_TARGET,
   formatDuration,
   isGInAllowed,
@@ -153,6 +154,10 @@ export default function App() {
   const isToday = selected === todayDay;
 
   const sortedSwipes = useMemo(() => sortSwipes(swipes), [swipes]);
+  const unclosedPriorDay = useMemo(
+    () => findUnclosedPriorDay(sortedSwipes, todayDay),
+    [sortedSwipes, todayDay]
+  );
   const c = useMemo(
     () => calculateDayFromSorted(sortedSwipes, selected, now),
     [sortedSwipes, selected, now]
@@ -239,12 +244,12 @@ export default function App() {
 
   const status = !isToday
     ? "Historical"
-    : c.rows.length === 0
-      ? "Not logged in"
-      : c.openFloor
-        ? "Inside 3rd floor"
-        : c.openOffice
-          ? "Inside office"
+    : c.openFloor
+      ? "Inside 3rd floor"
+      : c.openOffice
+        ? "Inside office"
+        : c.rows.length === 0
+          ? "Not logged in"
           : "Outside office";
 
   async function record(type: SwipeType) {
@@ -521,6 +526,7 @@ export default function App() {
 
       <SwipeActionsPanel
         isToday={isToday}
+        todayDay={todayDay}
         busy={busy}
         refreshing={refreshing}
         gInAllowed={gInAllowed}
@@ -530,6 +536,24 @@ export default function App() {
         onExportExcel={() => void exportExcel()}
         onRefresh={() => void load()}
       />
+
+      {unclosedPriorDay && (
+        <div className="guide warn banner-row" role="status">
+          <span>
+            <b>Unclosed swipe on {unclosedPriorDay.day}:</b>{" "}
+            {swipeLabel[unclosedPriorDay.openType]} was left open. You can still start today with{" "}
+            <b>G IN</b>, or review {unclosedPriorDay.day} to add the missing exit swipe.
+          </span>
+          <button
+            onClick={() => {
+              selectDay(unclosedPriorDay.day);
+              setActiveView("records");
+            }}
+          >
+            Fix {unclosedPriorDay.day}
+          </button>
+        </div>
+      )}
 
       <CalendarPanel
         sortedSwipes={sortedSwipes}

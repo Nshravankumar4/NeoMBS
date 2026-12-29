@@ -1,10 +1,11 @@
 "use client";
 
 import { Download, Plus, RefreshCw } from "lucide-react";
-import type { DayTotals, SwipeType } from "@/lib/attendance";
+import { istDate, type DayTotals, type SwipeType } from "@/lib/attendance";
 
 type SwipeActionsPanelProps = {
   isToday: boolean;
+  todayDay: string;
   busy: boolean;
   refreshing: boolean;
   gInAllowed: boolean;
@@ -17,6 +18,7 @@ type SwipeActionsPanelProps = {
 
 export function SwipeActionsPanel({
   isToday,
+  todayDay,
   busy,
   refreshing,
   gInAllowed,
@@ -26,6 +28,9 @@ export function SwipeActionsPanel({
   onExportExcel,
   onRefresh,
 }: SwipeActionsPanelProps) {
+  const sameDayOfficeOpen =
+    !!totals.openOffice && istDate(totals.openOffice) === todayDay;
+
   return (
     <section className="panel swipe-panel swipe-panel-top">
       <div className="between">
@@ -40,7 +45,7 @@ export function SwipeActionsPanel({
       <div className="swipes">
         <button
           className="gin"
-          disabled={!isToday || busy || !!totals.openOffice || !gInAllowed}
+          disabled={!isToday || busy || sameDayOfficeOpen || !gInAllowed}
           onClick={() => onRecord("G_IN")}
         >
           G IN{!gInAllowed ? " · CLOSED" : ""}
@@ -83,4 +88,3 @@ export function SwipeActionsPanel({
     </section>
   );
 }
-

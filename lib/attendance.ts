@@ -11,6 +11,7 @@ export type Swipe = {
 export const OFFICE_TARGET = 9 * 60 * 60 * 1000;
 export const FLOOR_TARGET = 8 * 60 * 60 * 1000;
 export const BREAK_ALLOWANCE = 60 * 60 * 1000;
+export const MAX_OPEN_SESSION_MS = 16 * 60 * 60 * 1000;
 export const TZ = "Asia/Kolkata";
 
 const IST_OFFSET_MS = 330 * 60_000;
@@ -206,6 +207,46 @@ export function validateSwipes(input: Swipe[]): string | null {
   return null;
 }
 
+/**
+ * Finds the most recent prior IST day that was left unclosed (e.g., user forgot
+ * to swipe 3 OUT / G OUT before leaving) without a closing swipe on that day.
+ */
+export function findUnclosedPriorDay(
+  sorted: Swipe[],
+  todayDay: string
+): { day: string; openType: "G_IN" | "3_IN" } | null {
+  let officeOpen = false;
+  let floorOpen = false;
+  let currentDay = "";
+  let unclosed: { day: string; openType: "G_IN" | "3_IN" } | null = null;
+
+  for (const s of sorted) {
+    const swipeDay = istDate(s.swipe_timestamp);
+    if (swipeDay >= todayDay) break;
+
+    if (swipeDay !== currentDay) {
+      if (currentDay && s.swipe_type === "G_IN") {
+        if (officeOpen || floorOpen) {
+          unclosed = { day: currentDay, openType: floorOpen ? "3_IN" : "G_IN" };
+        }
+        officeOpen = false;
+        floorOpen = false;
+      }
+      currentDay = swipeDay;
+    }
+
+    if (s.swipe_type === "G_IN") officeOpen = true;
+    else if (s.swipe_type === "G_OUT") officeOpen = false;
+    else if (s.swipe_type === "3_IN") floorOpen = true;
+    else if (s.swipe_type === "3_OUT") floorOpen = false;
+  }
+
+  if ((officeOpen || floorOpen) && currentDay && currentDay < todayDay) {
+    return { day: currentDay, openType: floorOpen ? "3_IN" : "G_IN" };
+  }
+  return unclosed;
+}
+
 export type DayTotals = {
   office: number;
   floor: number;
@@ -231,7 +272,8 @@ export function calculateDayFromSorted(
 
   const rows = all.filter((s) => istDate(s.swipe_timestamp) === day);
   const todayIst = istDate(now);
-  const dayEnd = day === todayIst ? Math.min(now.getTime(), bounds.end) : bounds.end;
+  const nowMs = now.getTime();
+  const dayEnd = day === todayIst ? Math.min(nowMs, bounds.end) : bounds.end;
 
   let officeOpen = false;
   let floorOpen = false;
@@ -239,10 +281,12 @@ export function calculateDayFromSorted(
   let floor = 0;
   let openOffice: string | null = null;
   let openFloor: string | null = null;
+  let lastSwipeTs = 0;
 
   for (const s of all) {
     const ts = Date.parse(s.swipe_timestamp);
     if (!Number.isFinite(ts)) continue;
+    lastSwipeTs = ts;
     const swipeDay = istDate(s.swipe_timestamp);
     // A fresh G IN on a later IST date starts a new attendance day. If no
     // fresh entry exists, a genuinely open overnight session carries over.
@@ -276,7 +320,15 @@ export function calculateDayFromSorted(
     }
   }
 
-  if (floorOpen && openFloor) {
+  // Treat an unclosed session older than 16 hours as a forgotten prior-day
+  // swipe rather than an active shift bleeding into the next day.
+  const openStartMs = openOffice ? Date.parse(openOffice) : Number.NaN;
+  const isStaleOpen =
+    officeOpen &&
+    Number.isFinite(openStartMs) &&
+    nowMs - openStartMs > MAX_OPEN_SESSION_MS;
+
+  if (floorOpen && openFloor && !isStaleOpen) {
     floor += clippedDuration(Date.parse(openFloor), dayEnd, bounds);
   }
 
@@ -289,6 +341,7 @@ export function calculateDayFromSorted(
   let spanDay: string | null = null;
   let spanEnd: number | null = null;
   let spanOpen = false;
+  let spanLastTs: number | null = null;
 
   for (const s of all) {
     const ts = Date.parse(s.swipe_timestamp);
@@ -298,7 +351,11 @@ export function calculateDayFromSorted(
     if (s.swipe_type === "G_IN") {
       if (spanDay !== null && swipeDay !== spanDay) {
         const spanDayBounds = istDayBounds(spanDay);
-        const end = spanOpen && spanDayBounds ? spanDayBounds.end : spanEnd;
+        const end = spanOpen
+          ? spanDayBounds
+            ? Math.min(spanDayBounds.end, spanLastTs ?? spanDayBounds.end)
+            : spanLastTs
+          : spanEnd;
         if (spanStart !== null && end !== null) {
           officeSpans.push({ start: spanStart, end });
         }
@@ -306,6 +363,7 @@ export function calculateDayFromSorted(
         spanEnd = null;
         spanOpen = false;
         spanDay = null;
+        spanLastTs = null;
       }
       if (spanDay === null) {
         spanDay = swipeDay;
@@ -313,14 +371,22 @@ export function calculateDayFromSorted(
       }
       spanOpen = true;
       spanEnd = null;
+      spanLastTs = ts;
     } else if (s.swipe_type === "G_OUT" && spanOpen) {
       spanOpen = false;
       spanEnd = ts;
+      spanLastTs = ts;
+    } else if (spanOpen) {
+      spanLastTs = ts;
     }
   }
 
   if (spanStart !== null && spanDay !== null) {
-    const end = spanOpen ? now.getTime() : spanEnd;
+    const end = spanOpen
+      ? isStaleOpen
+        ? Math.max(spanStart, spanLastTs ?? lastSwipeTs)
+        : nowMs
+      : spanEnd;
     if (end !== null) officeSpans.push({ start: spanStart, end });
   }
 
@@ -333,14 +399,14 @@ export function calculateDayFromSorted(
   // floor time (not capping it at eight hours) lets extra floor time offset
   // breaks, as required by the attendance policy.
   const breakMs = Math.max(0, office - floor);
-  const targetOpen = day === todayIst && officeOpen;
+  const targetOpen = day === todayIst && officeOpen && !isStaleOpen;
 
   return {
     office,
     floor,
     breakMs,
     openOffice: targetOpen ? openOffice : null,
-    openFloor: day === todayIst && floorOpen ? openFloor : null,
+    openFloor: day === todayIst && floorOpen && !isStaleOpen ? openFloor : null,
     rows,
   };
 }

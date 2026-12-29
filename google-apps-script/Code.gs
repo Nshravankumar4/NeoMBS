@@ -13,6 +13,7 @@ const DAY_MS = 24 * 60 * 60000;
 const OFFICE_TARGET = 9 * 60 * 60 * 1000;
 const FLOOR_TARGET = 8 * 60 * 60 * 1000;
 const BREAK_ALLOWANCE = 60 * 60 * 1000;
+const MAX_OPEN_SESSION_MS = 16 * 60 * 60 * 1000;
 
 const SWIPE_SHEET = "Swipes";
 const SUMMARY_SHEET = "Daily Summary";
@@ -53,6 +54,9 @@ function ensureSheet_(ss, name, headers) {
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
     sheet.setFrozenRows(1);
+    if (name === SWIPE_SHEET) {
+      sheet.getRange("C:C").setNumberFormat("@");
+    }
   }
   return sheet;
 }
@@ -251,32 +255,41 @@ function calculateDay_(all, day, now) {
     return istDate_(s.swipe_timestamp) === day;
   });
   const todayIst = istDate_(now);
-  const dayEnd = day === todayIst ? Math.min(now.getTime(), bounds.end) : bounds.end;
+  const nowMs = now.getTime();
+  const dayEnd = day === todayIst ? Math.min(nowMs, bounds.end) : bounds.end;
 
   let officeOpen = false;
   let floorOpen = false;
   let currentDay = "";
   let floor = 0;
+  let openOffice = null;
   let openFloor = null;
+  let lastSwipeTs = 0;
 
   for (let i = 0; i < all.length; i++) {
     const s = all[i];
     const ts = Date.parse(s.swipe_timestamp);
     if (!Number.isFinite(ts)) continue;
+    lastSwipeTs = ts;
     const swipeDay = istDate_(s.swipe_timestamp);
     if (swipeDay !== currentDay) {
       if (currentDay && s.swipe_type === "G_IN") {
         officeOpen = false;
         floorOpen = false;
+        openOffice = null;
         openFloor = null;
       }
       currentDay = swipeDay;
     }
 
     if (s.swipe_type === "G_IN") {
-      if (!officeOpen) officeOpen = true;
+      if (!officeOpen) {
+        officeOpen = true;
+        openOffice = s.swipe_timestamp;
+      }
     } else if (s.swipe_type === "G_OUT" && officeOpen) {
       officeOpen = false;
+      openOffice = null;
     }
 
     if (s.swipe_type === "3_IN" && !floorOpen) {
@@ -289,7 +302,11 @@ function calculateDay_(all, day, now) {
     }
   }
 
-  if (floorOpen && openFloor) {
+  const openStartMs = openOffice ? Date.parse(openOffice) : Number.NaN;
+  const isStaleOpen =
+    officeOpen && Number.isFinite(openStartMs) && nowMs - openStartMs > MAX_OPEN_SESSION_MS;
+
+  if (floorOpen && openFloor && !isStaleOpen) {
     floor += clippedDuration_(Date.parse(openFloor), dayEnd, bounds);
   }
 
@@ -298,6 +315,7 @@ function calculateDay_(all, day, now) {
   let spanDay = null;
   let spanEnd = null;
   let spanOpen = false;
+  let spanLastTs = null;
 
   for (let i = 0; i < all.length; i++) {
     const s = all[i];
@@ -308,7 +326,11 @@ function calculateDay_(all, day, now) {
     if (s.swipe_type === "G_IN") {
       if (spanDay !== null && swipeDay !== spanDay) {
         const spanBounds = istDayBounds_(spanDay);
-        const end = spanOpen && spanBounds ? spanBounds.end : spanEnd;
+        const end = spanOpen
+          ? spanBounds
+            ? Math.min(spanBounds.end, spanLastTs !== null ? spanLastTs : spanBounds.end)
+            : spanLastTs
+          : spanEnd;
         if (spanStart !== null && end !== null) {
           officeSpans.push({ start: spanStart, end: end });
         }
@@ -316,6 +338,7 @@ function calculateDay_(all, day, now) {
         spanEnd = null;
         spanOpen = false;
         spanDay = null;
+        spanLastTs = null;
       }
       if (spanDay === null) {
         spanDay = swipeDay;
@@ -323,14 +346,22 @@ function calculateDay_(all, day, now) {
       }
       spanOpen = true;
       spanEnd = null;
+      spanLastTs = ts;
     } else if (s.swipe_type === "G_OUT" && spanOpen) {
       spanOpen = false;
       spanEnd = ts;
+      spanLastTs = ts;
+    } else if (spanOpen) {
+      spanLastTs = ts;
     }
   }
 
   if (spanStart !== null && spanDay !== null) {
-    const end = spanOpen ? now.getTime() : spanEnd;
+    const end = spanOpen
+      ? isStaleOpen
+        ? Math.max(spanStart, spanLastTs !== null ? spanLastTs : lastSwipeTs)
+        : nowMs
+      : spanEnd;
     if (end !== null) officeSpans.push({ start: spanStart, end: end });
   }
 

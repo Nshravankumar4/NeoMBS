@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  findUnclosedPriorDay,
   calculateDay,
   expectedExit,
   validateSwipes,
@@ -389,5 +390,28 @@ describe("attendance engine", () => {
     expect(t.floor).toBe(0);
     expect(t.openOffice).toBe("2026-12-08T09:00:00+05:30");
     expect(validateSwipes(rows)).toBeNull();
+  });
+
+  it("does not bleed a stale forgotten prior-day session into today with 0 swipes", () => {
+    const rows: Swipe[] = [
+      { id: "1", swipe_type: "G_IN", swipe_timestamp: "2026-12-28T09:00:00+05:30", swipe_source: "AUTOMATIC" },
+      { id: "2", swipe_type: "3_IN", swipe_timestamp: "2026-12-28T09:05:00+05:30", swipe_source: "AUTOMATIC" },
+    ];
+    const now = new Date("2026-12-29T21:04:00+05:30");
+    const dec29 = calculateDay(rows, "2026-12-29", now);
+    expect(dec29.rows).toHaveLength(0);
+    expect(dec29.office).toBe(0);
+    expect(dec29.floor).toBe(0);
+    expect(dec29.openOffice).toBeNull();
+    expect(dec29.openFloor).toBeNull();
+
+    const dec28 = calculateDay(rows, "2026-12-28", now);
+    expect(dec28.office).toBe(5 * 60000);
+    expect(dec28.floor).toBe(0);
+
+    expect(findUnclosedPriorDay(rows, "2026-12-29")).toEqual({
+      day: "2026-12-28",
+      openType: "3_IN",
+    });
   });
 });
