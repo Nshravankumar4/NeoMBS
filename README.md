@@ -18,7 +18,7 @@ Next.js 15 + React + TypeScript + Google Sheets (via Google Apps Script) + Verce
    - Execute as: **Me**
    - Who has access: **Anyone**
 4. Set environment variables in `.env.local` (or Vercel Environment Variables) if overriding defaults:
-   - `GOOGLE_SCRIPT_URL=https://script.google.com/macros/s/AKfycbwzB_uszljhQH0ytdEl9qfUEIbd0uGOtrH8iUm4xhabsrkYr-IZF0joV6WOePvBOyOPYg/exec`
+   - `GOOGLE_SCRIPT_URL=https://script.google.com/macros/s/AKfycbzLHc-3jbAXHT0Px1tR_sJN_0KHYZWFEEuvb0UIhy0bbL1LeAPuKv1jFb-vfV5X35uvmg/exec`
    - `AUTH_USER_ID=Admin`
    - `AUTH_PASSWORD=Shravan`
 5. Install and run:

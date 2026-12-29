@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth";
 
 const DEFAULT_GOOGLE_SCRIPT_URL =
-  "https://script.google.com/macros/s/AKfycbwzB_uszljhQH0ytdEl9qfUEIbd0uGOtrH8iUm4xhabsrkYr-IZF0joV6WOePvBOyOPYg/exec";
+  "https://script.google.com/macros/s/AKfycbzLHc-3jbAXHT0Px1tR_sJN_0KHYZWFEEuvb0UIhy0bbL1LeAPuKv1jFb-vfV5X35uvmg/exec";
 
 function getScriptUrl(): string {
   return process.env.GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL;
