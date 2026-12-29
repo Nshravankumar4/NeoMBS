@@ -5,7 +5,7 @@ import { getAuthenticatedUser } from "@/lib/auth";
 dns.setDefaultResultOrder("ipv4first");
 
 const DEFAULT_GOOGLE_SCRIPT_URL =
-  "https://script.google.com/macros/s/AKfycbyAOY7u0v69usf6jpbm84l6AltKX261bFsReJab0C_g9oxd9xeDUbIM-gEY7FqcPdQYzg/exec";
+  "https://script.google.com/macros/s/AKfycbyZiyFj0a2-ghRtskzZrJjj3oTZkPvU3U5h6cQ5rDA2EtqRYDFQRnLLb5IEnf9WMkZ0ZA/exec";
 
 function getScriptUrl(): string {
   return process.env.GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL;
@@ -13,7 +13,11 @@ function getScriptUrl(): string {
 
 function getBackendKey(): string {
   const key = process.env.GOOGLE_SCRIPT_API_KEY;
-  if (!key || key.length < 32) throw new Error("Google Sheets backend is not configured. Set GOOGLE_SCRIPT_API_KEY in Vercel and API_KEY in Apps Script properties.");
+  if (!key || key.length < 32) {
+    throw new Error(
+      "Google Sheets backend is not configured. Set GOOGLE_SCRIPT_API_KEY in Vercel and API_KEY in Apps Script properties."
+    );
+  }
   return key;
 }
 
