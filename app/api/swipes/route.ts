@@ -11,6 +11,12 @@ function getScriptUrl(): string {
   return process.env.GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL;
 }
 
+function getBackendKey(): string {
+  const key = process.env.GOOGLE_SCRIPT_API_KEY;
+  if (!key || key.length < 32) throw new Error("Google Sheets backend is not configured. Set GOOGLE_SCRIPT_API_KEY in Vercel and API_KEY in Apps Script properties.");
+  return key;
+}
+
 async function parseAppsScriptResponse(res: Response) {
   const text = await res.text();
   try {
@@ -29,7 +35,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const resource = req.nextUrl.searchParams.get("resource") === "audit" ? "audit" : "list";
-    const url = `${getScriptUrl()}?action=${resource}`;
+    const url = `${getScriptUrl()}?action=${resource}&key=${encodeURIComponent(getBackendKey())}`;
     const res = await fetch(url, {
       method: "GET",
       redirect: "follow",
@@ -68,7 +74,7 @@ export async function POST(req: NextRequest) {
     const res = await fetch(getScriptUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, api_key: getBackendKey() }),
       redirect: "follow",
       cache: "no-store",
       signal: AbortSignal.timeout(25000),
