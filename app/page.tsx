@@ -1,67 +1,786 @@
 "use client";
-import {useCallback,useEffect,useMemo,useState} from "react";
-import {Download,LogOut,Plus,RefreshCw,Trash2,Sun,Moon,LayoutDashboard,ClipboardList,ChevronDown,ChevronRight} from "lucide-react";
-import {supabase} from "@/lib/supabase";
-import {calculateDay,expectedExit,projectedOfficeSpan,formatDuration,FLOOR_TARGET,requiredOfficeTime,isGInAllowed,istDate,istDateTime,istLongDate,istTime,localDateTimeToIso,OFFICE_TARGET,swipeLabel,swipeLocation,validateSwipes,type Swipe,type SwipeType} from "@/lib/attendance";
-type User={id:string;email?:string};
-type AuditRow={id:number;swipe_id:string|null;action:string;old_value:unknown;new_value:unknown;changed_at:string};
-const today=()=>istDate(new Date());
-const emptyForm={type:"G_IN" as SwipeType,date:today(),time:"09:00 AM"};
-function App(){
- const [user,setUser]=useState<User|null>(null),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[mode,setMode]=useState<"login"|"signup"|"reset">("login");
- const [swipes,setSwipes]=useState<Swipe[]>([]),[auditRows,setAuditRows]=useState<AuditRow[]>([]),[selected,setSelected]=useState(today()),[month,setMonth]=useState(today().slice(0,7)),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[refreshing,setRefreshing]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState(""),[nowTick,setNowTick]=useState(Date.now()),[resetSession,setResetSession]=useState(false),[newPassword,setNewPassword]=useState("");
- const [manual,setManual]=useState(false),[editing,setEditing]=useState<string|null>(null),[form,setForm]=useState(emptyForm),[range,setRange]=useState("day"),[dark,setDark]=useState(true);
- const [activeView,setActiveView]=useState<"overview"|"records">("overview"),[auditOpen,setAuditOpen]=useState(false),[auditLoading,setAuditLoading]=useState(false);
- const db=useMemo(()=>{try{return supabase()}catch{return null}},[]);
- const load=useCallback(async(uid:string)=>{if(!db)return;setRefreshing(true);try{const {data,error}=await db.from("attendance_swipes").select("id,user_id,swipe_type,swipe_timestamp,swipe_source").eq("user_id",uid).order("swipe_timestamp",{ascending:true});if(error)throw error;const fresh=(data||[]) as Swipe[];setSwipes(fresh);try{sessionStorage.setItem("neombs_swipes_"+uid,JSON.stringify(fresh));}catch{}setError("");}catch(e){setError((e as Error).message);}finally{setRefreshing(false);}},[db]);
- const loadAudit=useCallback(async(uid:string)=>{if(!db)return;setAuditLoading(true);const {data,error}=await db.from("attendance_audit_logs").select("id,swipe_id,action,old_value,new_value,changed_at").eq("user_id",uid).order("changed_at",{ascending:false}).limit(100);if(error)setError(error.message);else setAuditRows((data||[]) as AuditRow[]);setAuditLoading(false);},[db]);
- useEffect(()=>{if(!db){setLoading(false);setError("Supabase setup is required. Follow the setup instructions in README.md, run supabase/schema.sql and add the two NEXT_PUBLIC_SUPABASE values to Vercel.");return;}
-  // INITIAL_SESSION is the single source of truth; avoid a parallel getSession()
-  // request that used to trigger a second full attendance load.
-  const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY")setResetSession(true);const u=session?.user||null;setUser(u?{id:u.id,email:u.email}:null);if(u){if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="TOKEN_REFRESHED"){let hasCache=false;try{const cached=sessionStorage.getItem("neombs_swipes_"+u.id);if(cached){const parsed=JSON.parse(cached);if(Array.isArray(parsed)){setSwipes(parsed as Swipe[]);hasCache=true;}}}catch{}if(hasCache)setLoading(false);queueMicrotask(()=>{void load(u.id).finally(()=>setLoading(false));});}}else{setSwipes([]);setAuditRows([]);setLoading(false);}});
-  return()=>subscription.unsubscribe();
- },[db,load]);
- useEffect(()=>{if(activeView!=="overview")return;setNowTick(Date.now());const id=setInterval(()=>setNowTick(Date.now()),1000);return()=>clearInterval(id)},[activeView]);
- const c=useMemo(()=>calculateDay(swipes,selected,new Date(nowTick)),[swipes,selected,nowTick]);
- const isToday=selected===today(),gInAllowed=isGInAllowed(new Date(nowTick)),guidance=useMemo(()=>{if(!isToday)return {title:"Historical date selected",body:"You are reviewing a previous date. Live swipe buttons are available only for today.",next:"—",kind:""};if(c.openFloor)return {title:"You are on the 3rd floor",body:"Your 3rd-floor timer is running. Your next required swipe is 3 OUT when you leave this floor.",next:"3 OUT",kind:"floor"};if(c.office>=requiredOfficeTime(c)&&c.floor>=FLOOR_TARGET)return c.openOffice?{title:"Both attendance targets completed",body:"You have completed 9 hours in the office and 8 hours on the 3rd floor. Record G OUT when you physically leave.",next:"G OUT",kind:"complete"}:{title:"Attendance completed for today",body:"Your 9-hour office target and 8-hour 3rd-floor target are complete. No further swipe is required.",next:"COMPLETED",kind:"complete"};if(!c.openOffice)return gInAllowed?{title:c.rows.length?"Outside the office":"Ready to start your day",body:"When you enter the office, record your ground-floor entry.",next:"G IN",kind:"office"}:{title:"G IN is outside its allowed time",body:"New office entries are accepted from 1:00 AM up to (but not including) 11:00 PM IST.",next:"Wait until 1:00 AM IST",kind:"blocked"};if(c.floor<FLOOR_TARGET)return {title:"Office session running · 3rd-floor target pending",body:"You still need "+formatDuration(Math.max(0,FLOOR_TARGET-c.floor))+" on the 3rd floor. Your next required swipe is 3 IN.",next:"3 IN",kind:"floor"};return {title:"3rd-floor target completed · office time pending",body:"Stay inside the office until your remaining office time is complete. Then record G OUT when leaving.",next:"Stay in office",kind:"office"};},[c,isToday,gInAllowed]);
- const exit=isToday?expectedExit(c,new Date(nowTick)):{time:null,remaining:Math.max(0,OFFICE_TARGET-c.office,FLOOR_TARGET-c.floor),note:"Historical date selected — no live exit estimate."},status=!isToday?"Historical":c.rows.length===0?"Not logged in":c.openFloor?"Inside 3rd floor":c.openOffice?"Inside office":"Outside office";
- async function authAction(){if(!db)return;setBusy(true);setError("");setMessage("");try{if(mode==="reset"){const {error}=await db.auth.resetPasswordForEmail(email);if(error)throw error;setMessage("Password reset email sent.");}else if(mode==="signup"){const {error}=await db.auth.signUp({email,password});if(error)throw error;setMessage("Account created. Check your email if confirmation is enabled.");}else{const {error}=await db.auth.signInWithPassword({email,password});if(error)throw error;}}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function saveNewPassword(){if(!db||newPassword.length<8){setError("Choose a password with at least 8 characters.");return;}setBusy(true);setError("");try{const {error}=await db.auth.updateUser({password:newPassword});if(error)throw error;setResetSession(false);setNewPassword("");setMessage("Password updated successfully.");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function record(type:SwipeType){if(!db||!user||!isToday)return;setBusy(true);setError("");setMessage("");try{const rec:Swipe={id:crypto.randomUUID(),user_id:user.id,swipe_type:type,swipe_timestamp:new Date().toISOString(),swipe_source:"AUTOMATIC"};const invalid=validateSwipes([...swipes,rec]);if(invalid)throw new Error(invalid);const previous=swipes;setSwipes(prev=>[...prev,rec].sort((a,b)=>Date.parse(a.swipe_timestamp)-Date.parse(b.swipe_timestamp)));setMessage(swipeLabel[type]+" saving…");try{const {data,error}=await db.from("attendance_swipes").insert({id:rec.id,user_id:user.id,swipe_type:type,swipe_timestamp:rec.swipe_timestamp,swipe_source:"AUTOMATIC"}).abortSignal(AbortSignal.timeout(20000)).select("id,user_id,swipe_type,swipe_timestamp,swipe_source").single();if(error)throw error;setSwipes(prev=>prev.map(s=>s.id===rec.id?data as Swipe:s));setMessage(swipeLabel[type]+" recorded at "+istTime(rec.swipe_timestamp,true));}catch(saveError){
-    // A timed-out response can be ambiguous: the server may have committed
-    // the swipe even though the browser did not receive its reply. Re-read by
-    // user before rolling back so we never encourage a duplicate swipe.
-    try{const {data,error:readError}=await db.from("attendance_swipes").select("id,user_id,swipe_type,swipe_timestamp,swipe_source").eq("user_id",user.id).order("swipe_timestamp",{ascending:true}).abortSignal(AbortSignal.timeout(8000));if(!readError){const fresh=(data||[]) as Swipe[];setSwipes(fresh);if(fresh.some(s=>s.id===rec.id)){setMessage(swipeLabel[type]+" recorded at "+istTime(rec.swipe_timestamp,true));return;}}}catch{}
-    setSwipes(previous);setMessage("");throw saveError;
-  }}catch(e){setMessage("");const err=e as Error;setError(err.name==="TimeoutError"||err.name==="AbortError"?"Supabase did not respond within 20 seconds. Check your connection and tap Refresh data before trying another swipe.":err.message||"Unable to save swipe.");}finally{setBusy(false);}}
- function openAdd(){setEditing(null);setForm({...emptyForm,date:selected,time:istTime(new Date())});setManual(true);}
- function openEdit(s:Swipe){setEditing(s.id);setForm({type:s.swipe_type,date:istDate(s.swipe_timestamp),time:istTime(s.swipe_timestamp)});setManual(true);}
- async function saveManual(){if(!db||!user)return;setBusy(true);setError("");try{const timestamp=localDateTimeToIso(form.date,form.time);const rec:Swipe={id:editing||crypto.randomUUID(),user_id:user.id,swipe_type:form.type,swipe_timestamp:timestamp,swipe_source:"MANUAL"};const candidate=swipes.filter(x=>x.id!==editing).concat(rec);const invalid=validateSwipes(candidate);if(invalid)throw new Error(invalid);if(!window.confirm((editing?"Update":"Add")+" "+swipeLabel[form.type]+" at "+form.date+" "+form.time+"?"))return;
-  const result=editing?await db.from("attendance_swipes").update({swipe_type:form.type,swipe_timestamp:timestamp,swipe_source:"MANUAL"}).eq("id",editing).eq("user_id",user.id):await db.from("attendance_swipes").insert({user_id:user.id,swipe_type:form.type,swipe_timestamp:timestamp,swipe_source:"MANUAL"});
-  if(result.error)throw result.error;await load(user.id);setManual(false);setMessage("Manual swipe saved. Attendance recalculated.");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function remove(s:Swipe){if(!db||!user||!window.confirm("Delete "+swipeLabel[s.swipe_type]+" at "+istDateTime(s.swipe_timestamp)+"?"))return;const candidate=swipes.filter(x=>x.id!==s.id),invalid=validateSwipes(candidate);if(invalid){setError("Cannot delete: "+invalid+" Correct the related swipe sequence instead.");return;}setBusy(true);const {error}=await db.from("attendance_swipes").delete().eq("id",s.id).eq("user_id",user.id);if(error)setError(error.message);else{await load(user.id);setMessage("Swipe deleted. Audit history retained.");}setBusy(false);}
- async function exportExcel(){const XLSX=await import("xlsx");const dates=reportDates;if(!dates.length){setError("No attendance records in the selected export range.");return;}const selectedSwipes=swipes.filter(s=>dates.includes(istDate(s.swipe_timestamp)));const summary=dates.map(d=>{const t=calculateDay(swipes,d,new Date()),rows=t.rows;const times=(type:SwipeType)=>rows.filter(s=>s.swipe_type===type).map(s=>istTime(s.swipe_timestamp)).join(", ")||"—";const x=d===today()?expectedExit(t):{time:null};return {Date:d,"G IN":times("G_IN"),"G OUT":times("G_OUT"),"Total Office Time":formatDuration(t.office),"3 IN":times("3_IN"),"3 OUT":times("3_OUT"),"Total Third Floor Time":formatDuration(t.floor),"Break/Outside Time":formatDuration(t.breakMs),"Office Target Status":t.office>=requiredOfficeTime(t)?"Complete":"Incomplete","Third Floor Target Status":t.floor>=FLOOR_TARGET?"Complete":"Incomplete","Expected Logout Time":x.time?istTime(x.time):"—","Swipe Source":[...new Set(rows.map(s=>s.swipe_source))].join(", ")};});const details=selectedSwipes.map(s=>({Date:istDate(s.swipe_timestamp),Time:istTime(s.swipe_timestamp,true),Swipe:swipeLabel[s.swipe_type],Location:swipeLocation[s.swipe_type],Source:s.swipe_source}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(summary),"Daily Summary");XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(details),"Swipe Details");XLSX.writeFile(wb,"NeoMBS-Attendance.xlsx");}
- const reportDates=useMemo(()=>{const all=[...new Set(swipes.map(s=>istDate(s.swipe_timestamp)))].sort();if(range==="all")return all;if(range==="day")return all.includes(selected)?[selected]:[];if(range==="month")return all.filter(d=>d.slice(0,7)===selected.slice(0,7));const date=new Date(selected+"T00:00:00Z"),dow=date.getUTCDay();date.setUTCDate(date.getUTCDate()-dow);const start=date.toISOString().slice(0,10);const endDate=new Date(date);endDate.setUTCDate(endDate.getUTCDate()+6);const end=endDate.toISOString().slice(0,10);return all.filter(d=>d>=start&&d<=end);},[swipes,range,selected]);
- const days=useMemo(()=>{const [y,m]=month.split("-").map(Number);const first=new Date(y,m-1,1).getDay(),count=new Date(y,m,0).getDate();return {first,count};},[month]);
- const calendarHistory=useMemo(()=>{const result:Record<string,{complete:boolean;started:boolean}>={};for(let i=1;i<=days.count;i++){const d=month+"-"+String(i).padStart(2,"0");if(d===today())continue;const t=calculateDay(swipes,d,new Date(0));result[d]={complete:t.office>=requiredOfficeTime(t)&&t.floor>=FLOOR_TARGET,started:t.rows.length>0};}return result;},[swipes,month,days.count]);
- function selectDay(d:string){setSelected(d);setMonth(d.slice(0,7));}
- function moveMonth(n:number){const [y,m]=month.split("-").map(Number),d=new Date(y,m-1+n,1);setMonth(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"));}
- if(loading)return <main className="wrap"><p>Loading NeoMBS…</p></main>;
- if(resetSession&&user)return <main className="wrap"><section className="panel auth"><h2>Set a new password</h2><label>New password (minimum 8 characters)</label><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} autoComplete="new-password"/><button className="primary" style={{width:"100%",marginTop:14}} disabled={busy||newPassword.length<8} onClick={saveNewPassword}>Update password</button>{error&&<p style={{color:"#fb7185"}}>{error}</p>}</section></main>;
- if(!user)return <main className="wrap"><section className="panel auth"><div className="brand">NeoMBS <span style={{color:"#60a5fa"}}>/ Attendance</span></div><p className="muted">Personal office attendance · India Standard Time</p><h2>{mode==="login"?"Welcome back":mode==="signup"?"Create your account":"Reset password"}</h2><label>Email address</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/>{mode!=="reset"&&<><label>Password</label><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password" /></>}<button className="primary" style={{width:"100%",marginTop:14}} disabled={busy||!email||(mode!=="reset"&&!password)} onClick={authAction}>{busy?"Please wait…":mode==="login"?"Login":mode==="signup"?"Create account":"Send reset email"}</button><p className="muted">{mode==="login"?<>New user? <a href="#" onClick={e=>{e.preventDefault();setMode("signup")}}>Create account</a> · <a href="#" onClick={e=>{e.preventDefault();setMode("reset")}}>Forgot password?</a></>:<a href="#" onClick={e=>{e.preventDefault();setMode("login")}}>Back to login</a>}</p>{error&&<p style={{color:"#fb7185"}}>{error}</p>}{message&&<p style={{color:"#34d399"}}>{message}</p>}</section></main>;
- const remainingOffice=Math.max(0,OFFICE_TARGET-projectedOfficeSpan(c,new Date(nowTick))),remainingFloor=Math.max(0,FLOOR_TARGET-c.floor);
- const activeStart=c.openFloor||c.openOffice;const running=activeStart?formatDuration(Date.now()-Date.parse(activeStart)):"Stopped";
- const hist=c.rows.slice().sort((a,b)=>Date.parse(b.swipe_timestamp)-Date.parse(a.swipe_timestamp));
- return <main className="wrap" data-theme={dark?"dark":"light"}><header className="header"><div><div className="brand">NeoMBS <span style={{color:"#60a5fa"}}>/ Attendance</span></div><div className="muted">Personal attendance · IST (UTC+05:30) · Live time: {istTime(new Date(),true)} IST</div></div><div className="actions"><button onClick={()=>setDark(!dark)} title="Toggle theme">{dark?<Sun size={16}/>:<Moon size={16}/>}</button><span className="muted">{user.email}</span><button onClick={()=>db?.auth.signOut()}><LogOut size={15}/> Logout</button></div></header>
- <section className="panel swipe-panel swipe-panel-top"><div className="between"><div><div className="eyebrow">QUICK ACTIONS</div><h2>Swipe actions</h2><p className="muted">Choose the action that matches your actual movement.</p></div><span className="window-note">G IN: 1:00 AM–11:00 PM IST</span></div><div className="swipes"><button className="gin" disabled={!isToday||busy||!!c.openOffice||!gInAllowed} onClick={()=>record("G_IN")}>G IN{!gInAllowed?" · CLOSED":""}</button><button className="gout" disabled={!isToday||busy||!c.openOffice||!!c.openFloor} onClick={()=>record("G_OUT")}>G OUT</button><button className="tin" disabled={!isToday||busy||!c.openOffice||!!c.openFloor} onClick={()=>record("3_IN")}>3 IN</button><button className="tout" disabled={!isToday||busy||!c.openFloor} onClick={()=>record("3_OUT")}>3 OUT</button></div><div className="actions" style={{marginTop:12}}><button onClick={openAdd}><Plus size={15}/> Add missing swipe</button><button onClick={exportExcel}><Download size={15}/> Export Excel</button><button onClick={()=>user&&load(user.id)} disabled={refreshing}><RefreshCw size={15} className={refreshing?"spin":""}/> {refreshing?"Refreshing…":"Refresh data"}</button></div></section>
- <section className="panel calendar-middle"><div className="between"><div><div className="eyebrow">ATTENDANCE CALENDAR</div><h2>Choose a date</h2></div><div className="actions"><button onClick={()=>moveMonth(-1)}>‹</button><b>{new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(month+"-01T12:00:00Z"))}</b><button onClick={()=>moveMonth(1)}>›</button></div></div><div className="calendar compact-calendar">{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=><div className="weekday" key={d}>{d}</div>)}{Array.from({length:days.first},(_,i)=><div key={"blank"+i}/>)}{Array.from({length:days.count},(_,i)=>{const d=month+"-"+String(i+1).padStart(2,"0"),state=d===today()?{complete:c.office>=requiredOfficeTime(c)&&c.floor>=FLOOR_TARGET,started:c.rows.length>0}:calendarHistory[d]||{complete:false,started:false};return <button key={d} className={"day "+(state.complete?"done":state.started?"started":"")+(d===today()?" today":"")+(d===selected?" selected":"")} onClick={()=>selectDay(d)}><b>{i+1}</b><small>{state.complete?"✓":state.started?"•":"—"}</small></button>;})}</div><div className="selected-day-note">Selected: <b>{istLongDate(selected)}</b> · {selected===today()?"Today":"Historical date"} · {c.rows.length} swipes</div></section>
- <div className="workspace"><aside className="sidebar"><div className="sidebar-label">WORKSPACE</div><button className={activeView==="overview"?"nav-item active":"nav-item"} onClick={()=>setActiveView("overview")}><LayoutDashboard size={17}/> Overview</button><button className={activeView==="records"?"nav-item active":"nav-item"} onClick={()=>setActiveView("records")}><ClipboardList size={17}/> Swipe log & reports</button><div className="sidebar-foot"><span className="nav-dot"/> Live attendance</div></aside><div className="workspace-content">
- {activeView==="overview"&&<><section className="panel dashboard-hero"><div className="between"><div><div className="eyebrow">DAILY ATTENDANCE · INDIA STANDARD TIME</div><h2>{isToday?"Today's attendance":"Attendance for "+istLongDate(selected)}</h2></div><span className={"status-pill "+(c.openFloor?"pill-floor":c.openOffice?"pill-office":c.office>=requiredOfficeTime(c)&&c.floor>=FLOOR_TARGET?"pill-done":"pill-idle")}>{status}</span></div><div className="stats"><div className="stat office-stat"><div className="stat-heading"><small>OFFICE TIME</small><span className="target-tag">TARGET {formatDuration(OFFICE_TARGET)}</span></div><strong>{formatDuration(c.office)}</strong><small className="metric-caption">First G IN to last G OUT · includes outside gaps</small><div className="bar"><i style={{width:Math.min(100,c.office/requiredOfficeTime(c)*100)+"%"}}/></div><small className="remaining-label">Remaining: <b>{formatDuration(Math.ceil(remainingOffice/1000)*1000)}</b></small></div><div className="stat floor-stat"><div className="stat-heading"><small>3RD-FLOOR TIME</small><span className="target-tag">TARGET 08:00:00</span></div><strong>{formatDuration(c.floor)}</strong><small className="metric-caption">Completed on the 3rd floor</small><div className="bar"><i style={{width:Math.min(100,c.floor/FLOOR_TARGET*100)+"%"}}/></div><small className="remaining-label">Remaining: <b>{formatDuration(Math.ceil(remainingFloor/1000)*1000)}</b></small></div><div className="stat break-stat"><div className="stat-heading"><small>BREAK ALLOWANCE USED</small><span className="target-tag">ALLOWANCE 01:00:00</span></div><strong>{formatDuration(c.breakMs)}</strong><small className="metric-caption">Actual time away + 3rd-floor time beyond 8 hours</small><div className="bar"><i style={{width:Math.min(100,c.breakMs/3600000*100)+"%"}}/></div><small className={c.breakMs>3600000?"over-limit":"within-limit"}>{c.breakMs>3600000?"Over allowance by "+formatDuration(c.breakMs-3600000):"Allowance left: "+formatDuration(3600000-c.breakMs)}</small></div></div><div className={"guide next-guide "+guidance.kind}><div className="eyebrow">YOUR NEXT STEP</div><b className="next-title">{guidance.next}</b><strong>{guidance.title}</strong><div>{guidance.body}</div></div><div className="livegrid"><div className="live"><small>LIVE SESSION TIMER</small><b>{running}</b><small>{c.openFloor?"Currently on the 3rd floor":c.openOffice?"Inside the office · not on 3rd floor":"No active session · timer stopped"}</small></div><div className="live"><small>TOTAL WORK TIME LEFT</small><b>{formatDuration(Math.ceil(exit.remaining/1000)*1000)}</b><small>Time still needed to finish both targets, including extra break time</small></div><div className="live exit"><small>ESTIMATED OFFICE EXIT · IST</small><b>{exit.time?istTime(exit.time):"—"}</b><small>{exit.note}</small></div></div></section></>}
- {activeView==="records"&&<><section className="panel"><div className="between"><div><div className="eyebrow">DAILY SWIPE ENTRIES</div><h2>Swipe history · {istLongDate(selected)}</h2></div><label style={{margin:0}}>Selected date (IST)<input aria-label="Select attendance date" type="date" value={selected} onChange={e=>selectDay(e.target.value)}/></label></div><div className="tablewrap"><table><thead><tr><th>Date & time</th><th>Swipe</th><th>Location</th><th>Source</th><th>Actions</th></tr></thead><tbody>{hist.map(s=><tr key={s.id}><td>{istDateTime(s.swipe_timestamp)}</td><td>{swipeLabel[s.swipe_type]}</td><td>{swipeLocation[s.swipe_type]}</td><td>{s.swipe_source}</td><td><div className="actions"><button onClick={()=>openEdit(s)}>Edit</button><button className="danger" onClick={()=>remove(s)} disabled={busy}><Trash2 size={14}/></button></div></td></tr>)}</tbody></table>{!hist.length&&<div className="empty">No swipes recorded for this date.</div>}</div></section><section className="panel"><div className="between"><div><div className="eyebrow">ATTENDANCE SUMMARY</div><h2>Reports</h2></div><div className="actions"><select value={range} onChange={e=>setRange(e.target.value)}><option value="day">Selected day</option><option value="week">Selected week</option><option value="month">Selected month</option><option value="all">All dates</option></select><button onClick={exportExcel}><Download size={15}/> Export report</button></div></div><div className="tablewrap"><table><thead><tr><th>Date</th><th>Office</th><th>3rd floor</th><th>Break</th><th>Office target</th><th>Floor target</th></tr></thead><tbody>{reportDates.map(d=>{const t=calculateDay(swipes,d);return <tr key={d}><td>{d}</td><td>{formatDuration(t.office)}</td><td>{formatDuration(t.floor)}</td><td>{formatDuration(t.breakMs)}</td><td>{t.office>=requiredOfficeTime(t)?"Complete":"Incomplete"}</td><td>{t.floor>=FLOOR_TARGET?"Complete":"Incomplete"}</td></tr>})}</tbody></table>{!reportDates.length&&<div className="empty">No records in this report range.</div>}</div></section><section className="panel audit-panel"><button className="audit-toggle" onClick={()=>{const next=!auditOpen;setAuditOpen(next);if(next&&user&&!auditRows.length)void loadAudit(user.id);}}><span><ClipboardList size={17}/><span><b>Change audit log</b><small>Hidden until opened · Tracks edits and deletions</small></span></span>{auditOpen?<ChevronDown size={18}/>:<ChevronRight size={18}/>}</button>{auditOpen&&<div className="audit-content">{auditLoading?<div className="empty">Loading audit history…</div>:<div className="tablewrap"><table><thead><tr><th>Changed at</th><th>Action</th><th>Swipe ID</th></tr></thead><tbody>{auditRows.map(a=><tr key={a.id}><td>{istDateTime(a.changed_at)}</td><td>{a.action}</td><td>{a.swipe_id||"—"}</td></tr>)}</tbody></table>{!auditRows.length&&<div className="empty">No changes recorded yet.</div>}</div>}</div>}</section></>}
- </div></div>
- <p className="foot">Attendance data is stored in your Supabase account. Time display and daily grouping use Asia/Kolkata (IST) with 12-hour AM/PM display. Expected exit is an estimate assuming remaining work can be completed on the 3rd floor. Swipe edits and deletes are recorded in the database audit log.</p>
- {error&&<div className="guide" style={{borderColor:"#fb7185",color:"#fecdd3"}}>{error}<button style={{float:"right"}} onClick={()=>setError("")}>Dismiss</button></div>}{message&&<div className="guide good">{message}<button style={{float:"right"}} onClick={()=>setMessage("")}>Dismiss</button></div>}
- {manual&&<div style={{position:"fixed",inset:0,background:"#000b",display:"grid",placeItems:"center",padding:14,zIndex:5}}><section className="panel" style={{width:"min(450px,100%)"}}><h2>{editing?"Edit swipe":"Add missing swipe"}</h2><label>Swipe type</label><select style={{width:"100%"}} value={form.type} onChange={e=>setForm({...form,type:e.target.value as SwipeType})}>{Object.entries(swipeLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><div className="grid2"><div><label>Date</label><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></div><div><label>Time (IST · 12-hour AM/PM)</label><input type="text" inputMode="text" autoComplete="off" placeholder="01:30 PM" aria-label="Time in India Standard Time, for example 01:30 PM" value={form.time} onChange={e=>setForm({...form,time:e.target.value.toUpperCase()})}/><small>Enter the original India time, for example 09:05 AM or 06:15 PM.</small></div></div><p className="muted">Selected date: <b>{istLongDate(form.date)}</b>. Time zone: India Standard Time (IST, UTC+05:30). Use the original swipe time. The full timeline is validated before saving. Changes are audit logged.</p><div className="actions" style={{justifyContent:"flex-end"}}><button onClick={()=>setManual(false)}>Cancel</button><button className="primary" disabled={busy} onClick={saveManual}>Save swipe</button></div></section></div>}
- </main>;
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ClipboardList, LayoutDashboard, LogOut, Moon, Sun } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import {
+  calculateDayFromSorted,
+  expectedExit,
+  FLOOR_TARGET,
+  formatDuration,
+  isGInAllowed,
+  istDate,
+  istDateTime,
+  istTime,
+  isValidIsoDay,
+  localDateTimeToIso,
+  OFFICE_TARGET,
+  requiredOfficeTime,
+  sortSwipes,
+  swipeLabel,
+  swipeLocation,
+  validateSwipes,
+  type Swipe,
+  type SwipeType,
+} from "@/lib/attendance";
+import { AuthView, type AuthMode } from "@/components/AuthView";
+import { SwipeActionsPanel } from "@/components/SwipeActionsPanel";
+import { CalendarPanel } from "@/components/CalendarPanel";
+import { OverviewPanel, type GuidanceInfo } from "@/components/OverviewPanel";
+import { RecordsPanel, type AuditRow } from "@/components/RecordsPanel";
+import { ManualSwipeModal, type ManualFormState } from "@/components/ManualSwipeModal";
+
+type User = { id: string; email?: string };
+
+const SWIPE_PAGE_SIZE = 1000;
+const getTodayIst = () => istDate(new Date());
+
+function buildEmptyForm(): ManualFormState {
+  return { type: "G_IN", date: getTodayIst(), time: "09:00 AM" };
 }
-export default App;
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [swipes, setSwipes] = useState<Swipe[]>([]);
+  const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
+  const [auditStale, setAuditStale] = useState(true);
+  const [selected, setSelected] = useState(getTodayIst);
+  const [month, setMonth] = useState(() => getTodayIst().slice(0, 7));
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [resetSession, setResetSession] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [manual, setManual] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [form, setForm] = useState<ManualFormState>(buildEmptyForm);
+  const [range, setRange] = useState("day");
+  const [dark, setDark] = useState(true);
+  const [activeView, setActiveView] = useState<"overview" | "records">("overview");
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const db = useMemo(() => {
+    try {
+      return supabase();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Load persisted theme preference on mount and keep <html> data-theme in sync.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("neombs_theme");
+      if (saved === "light") setDark(false);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const theme = dark ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("neombs_theme", theme);
+    } catch {}
+  }, [dark]);
+
+  const fetchAllSwipes = useCallback(
+    async (uid: string, signal?: AbortSignal): Promise<Swipe[]> => {
+      if (!db) return [];
+      // Fetch in pages so users with >1,000 rows aren't silently truncated by PostgREST.
+      const allRows: Swipe[] = [];
+      for (let from = 0; ; from += SWIPE_PAGE_SIZE) {
+        let query = db
+          .from("attendance_swipes")
+          .select("id,user_id,swipe_type,swipe_timestamp,swipe_source")
+          .eq("user_id", uid)
+          .order("swipe_timestamp", { ascending: true })
+          .range(from, from + SWIPE_PAGE_SIZE - 1);
+        if (signal) query = query.abortSignal(signal);
+
+        const { data, error: fetchError } = await query;
+        if (fetchError) throw fetchError;
+        const batch = (data || []) as Swipe[];
+        allRows.push(...batch);
+        if (batch.length < SWIPE_PAGE_SIZE) break;
+      }
+      return sortSwipes(allRows);
+    },
+    [db]
+  );
+
+  const load = useCallback(
+    async (uid: string) => {
+      if (!db) return;
+      setRefreshing(true);
+      try {
+        const fresh = await fetchAllSwipes(uid);
+        setSwipes(fresh);
+        try {
+          sessionStorage.setItem(`neombs_swipes_${uid}`, JSON.stringify(fresh));
+        } catch {}
+        setError("");
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [db, fetchAllSwipes]
+  );
+
+  const loadAudit = useCallback(
+    async (uid: string) => {
+      if (!db) return;
+      setAuditLoading(true);
+      try {
+        const { data, error: fetchError } = await db
+          .from("attendance_audit_logs")
+          .select("id,swipe_id,action,old_value,new_value,changed_at")
+          .eq("user_id", uid)
+          .order("changed_at", { ascending: false })
+          .limit(100);
+        if (fetchError) throw fetchError;
+        setAuditRows((data || []) as AuditRow[]);
+        setAuditStale(false);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setAuditLoading(false);
+      }
+    },
+    [db]
+  );
+
+  useEffect(() => {
+    if (!db) {
+      setLoading(false);
+      setError(
+        "Supabase setup is required. Follow the setup instructions in README.md, run supabase/schema.sql and add the two NEXT_PUBLIC_SUPABASE values to Vercel."
+      );
+      return;
+    }
+
+    // INITIAL_SESSION is the single source of truth; avoid a parallel getSession()
+    // request that used to trigger a second full attendance load.
+    const {
+      data: { subscription },
+    } = db.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setResetSession(true);
+      const u = session?.user || null;
+      setUser(u ? { id: u.id, email: u.email } : null);
+      if (u) {
+        if (event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+          let hasCache = false;
+          try {
+            const cached = sessionStorage.getItem(`neombs_swipes_${u.id}`);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed)) {
+                setSwipes(sortSwipes(parsed as Swipe[]));
+                hasCache = true;
+              }
+            }
+          } catch {}
+          if (hasCache) setLoading(false);
+          queueMicrotask(() => {
+            void load(u.id).finally(() => setLoading(false));
+          });
+        }
+      } else {
+        setSwipes([]);
+        setAuditRows([]);
+        setAuditStale(true);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [db, load]);
+
+  useEffect(() => {
+    if (activeView !== "overview") return;
+    setNowTick(Date.now());
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeView]);
+
+  const now = useMemo(() => new Date(nowTick), [nowTick]);
+  const todayDay = istDate(now);
+  const isToday = selected === todayDay;
+
+  const sortedSwipes = useMemo(() => sortSwipes(swipes), [swipes]);
+  const c = useMemo(
+    () => calculateDayFromSorted(sortedSwipes, selected, now),
+    [sortedSwipes, selected, now]
+  );
+  const todayTotals = useMemo(
+    () => (isToday ? c : calculateDayFromSorted(sortedSwipes, todayDay, now)),
+    [isToday, c, sortedSwipes, todayDay, now]
+  );
+
+  const gInAllowed = isGInAllowed(now);
+
+  const guidance = useMemo<GuidanceInfo>(() => {
+    if (!isToday) {
+      return {
+        title: "Historical date selected",
+        body: "You are reviewing a previous date. Live swipe buttons are available only for today.",
+        next: "—",
+        kind: "",
+      };
+    }
+    if (c.openFloor) {
+      return {
+        title: "You are on the 3rd floor",
+        body: "Your 3rd-floor timer is running. Your next required swipe is 3 OUT when you leave this floor.",
+        next: "3 OUT",
+        kind: "floor",
+      };
+    }
+    if (c.office >= requiredOfficeTime(c) && c.floor >= FLOOR_TARGET) {
+      return c.openOffice
+        ? {
+            title: "Both attendance targets completed",
+            body: "You have completed 9 hours in the office and 8 hours on the 3rd floor. Record G OUT when you physically leave.",
+            next: "G OUT",
+            kind: "complete",
+          }
+        : {
+            title: "Attendance completed for today",
+            body: "Your 9-hour office target and 8-hour 3rd-floor target are complete. No further swipe is required.",
+            next: "COMPLETED",
+            kind: "complete",
+          };
+    }
+    if (!c.openOffice) {
+      return gInAllowed
+        ? {
+            title: c.rows.length ? "Outside the office" : "Ready to start your day",
+            body: "When you enter the office, record your ground-floor entry.",
+            next: "G IN",
+            kind: "office",
+          }
+        : {
+            title: "G IN is outside its allowed time",
+            body: "New office entries are accepted from 1:00 AM up to (but not including) 11:00 PM IST.",
+            next: "Wait until 1:00 AM IST",
+            kind: "blocked",
+          };
+    }
+    if (c.floor < FLOOR_TARGET) {
+      return {
+        title: "Office session running · 3rd-floor target pending",
+        body: `You still need ${formatDuration(
+          Math.max(0, FLOOR_TARGET - c.floor)
+        )} on the 3rd floor. Your next required swipe is 3 IN.`,
+        next: "3 IN",
+        kind: "floor",
+      };
+    }
+    return {
+      title: "3rd-floor target completed · office time pending",
+      body: "Stay inside the office until your remaining office time is complete. Then record G OUT when leaving.",
+      next: "Stay in office",
+      kind: "office",
+    };
+  }, [c, isToday, gInAllowed]);
+
+  const exit = isToday
+    ? expectedExit(c, now)
+    : {
+        time: null,
+        remaining: Math.max(0, OFFICE_TARGET - c.office, FLOOR_TARGET - c.floor),
+        note: "Historical date selected — no live exit estimate.",
+      };
+
+  const status = !isToday
+    ? "Historical"
+    : c.rows.length === 0
+      ? "Not logged in"
+      : c.openFloor
+        ? "Inside 3rd floor"
+        : c.openOffice
+          ? "Inside office"
+          : "Outside office";
+
+  async function authAction() {
+    if (!db) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      if (mode === "reset") {
+        const { error: authErr } = await db.auth.resetPasswordForEmail(email);
+        if (authErr) throw authErr;
+        setMessage("Password reset email sent.");
+      } else if (mode === "signup") {
+        const { error: authErr } = await db.auth.signUp({ email, password });
+        if (authErr) throw authErr;
+        setMessage("Account created. Check your email if confirmation is enabled.");
+      } else {
+        const { error: authErr } = await db.auth.signInWithPassword({ email, password });
+        if (authErr) throw authErr;
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNewPassword() {
+    if (!db || newPassword.length < 8) {
+      setError("Choose a password with at least 8 characters.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const { error: updateErr } = await db.auth.updateUser({ password: newPassword });
+      if (updateErr) throw updateErr;
+      setResetSession(false);
+      setNewPassword("");
+      setMessage("Password updated successfully.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function record(type: SwipeType) {
+    if (!db || !user || !isToday) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const rec: Swipe = {
+        id: crypto.randomUUID(),
+        user_id: user.id,
+        swipe_type: type,
+        swipe_timestamp: new Date().toISOString(),
+        swipe_source: "AUTOMATIC",
+      };
+      const invalid = validateSwipes([...sortedSwipes, rec]);
+      if (invalid) throw new Error(invalid);
+
+      const previous = swipes;
+      setSwipes((prev) => sortSwipes([...prev, rec]));
+      setMessage(`${swipeLabel[type]} saving…`);
+      try {
+        const { data, error: insertErr } = await db
+          .from("attendance_swipes")
+          .insert({
+            id: rec.id,
+            user_id: user.id,
+            swipe_type: type,
+            swipe_timestamp: rec.swipe_timestamp,
+            swipe_source: "AUTOMATIC",
+          })
+          .abortSignal(AbortSignal.timeout(20000))
+          .select("id,user_id,swipe_type,swipe_timestamp,swipe_source")
+          .single();
+        if (insertErr) throw insertErr;
+        setSwipes((prev) => prev.map((s) => (s.id === rec.id ? (data as Swipe) : s)));
+        setAuditStale(true);
+        if (auditOpen) void loadAudit(user.id);
+        setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
+      } catch (saveError) {
+        // A timed-out response can be ambiguous: the server may have committed
+        // the swipe even though the browser did not receive its reply. Re-read by
+        // user before rolling back so we never encourage a duplicate swipe.
+        try {
+          const fresh = await fetchAllSwipes(user.id, AbortSignal.timeout(8000));
+          setSwipes(fresh);
+          if (fresh.some((s) => s.id === rec.id)) {
+            setAuditStale(true);
+            if (auditOpen) void loadAudit(user.id);
+            setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
+            return;
+          }
+        } catch {}
+        setSwipes(previous);
+        setMessage("");
+        throw saveError;
+      }
+    } catch (e) {
+      setMessage("");
+      const err = e as Error;
+      setError(
+        err.name === "TimeoutError" || err.name === "AbortError"
+          ? "Supabase did not respond within 20 seconds. Check your connection and tap Refresh data before trying another swipe."
+          : err.message || "Unable to save swipe."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openAdd() {
+    setEditing(null);
+    setForm({ type: "G_IN", date: selected, time: istTime(new Date()) });
+    setManual(true);
+  }
+
+  function openEdit(s: Swipe) {
+    setEditing(s.id);
+    setForm({
+      type: s.swipe_type,
+      date: istDate(s.swipe_timestamp),
+      time: istTime(s.swipe_timestamp),
+    });
+    setManual(true);
+  }
+
+  async function saveManual() {
+    if (!db || !user) return;
+    setError("");
+    try {
+      const timestamp = localDateTimeToIso(form.date, form.time);
+      const rec: Swipe = {
+        id: editing || crypto.randomUUID(),
+        user_id: user.id,
+        swipe_type: form.type,
+        swipe_timestamp: timestamp,
+        swipe_source: "MANUAL",
+      };
+      const candidate = sortedSwipes.filter((x) => x.id !== editing).concat(rec);
+      const invalid = validateSwipes(candidate);
+      if (invalid) throw new Error(invalid);
+
+      if (
+        !window.confirm(
+          `${editing ? "Update" : "Add"} ${swipeLabel[form.type]} at ${form.date} ${form.time}?`
+        )
+      ) {
+        return;
+      }
+
+      setBusy(true);
+      const result = editing
+        ? await db
+            .from("attendance_swipes")
+            .update({
+              swipe_type: form.type,
+              swipe_timestamp: timestamp,
+              swipe_source: "MANUAL",
+            })
+            .eq("id", editing)
+            .eq("user_id", user.id)
+        : await db.from("attendance_swipes").insert({
+            user_id: user.id,
+            swipe_type: form.type,
+            swipe_timestamp: timestamp,
+            swipe_source: "MANUAL",
+          });
+
+      if (result.error) throw result.error;
+      await load(user.id);
+      setAuditStale(true);
+      if (auditOpen) void loadAudit(user.id);
+      setManual(false);
+      setMessage("Manual swipe saved. Attendance recalculated.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(s: Swipe) {
+    if (!db || !user) return;
+    const candidate = sortedSwipes.filter((x) => x.id !== s.id);
+    const invalid = validateSwipes(candidate);
+    if (invalid) {
+      setError(`Cannot delete: ${invalid} Correct the related swipe sequence instead.`);
+      return;
+    }
+    if (
+      !window.confirm(`Delete ${swipeLabel[s.swipe_type]} at ${istDateTime(s.swipe_timestamp)}?`)
+    ) {
+      return;
+    }
+    setBusy(true);
+    const { error: deleteErr } = await db
+      .from("attendance_swipes")
+      .delete()
+      .eq("id", s.id)
+      .eq("user_id", user.id);
+    if (deleteErr) {
+      setError(deleteErr.message);
+    } else {
+      await load(user.id);
+      setAuditStale(true);
+      if (auditOpen) void loadAudit(user.id);
+      setMessage("Swipe deleted. Audit history retained.");
+    }
+    setBusy(false);
+  }
+
+  const reportDates = useMemo(() => {
+    const all = [...new Set(sortedSwipes.map((s) => istDate(s.swipe_timestamp)))].sort();
+    if (range === "all") return all;
+    if (range === "day") return all.includes(selected) ? [selected] : [];
+    if (range === "month") return all.filter((d) => d.slice(0, 7) === selected.slice(0, 7));
+
+    const date = new Date(`${selected}T00:00:00Z`);
+    const dow = date.getUTCDay();
+    date.setUTCDate(date.getUTCDate() - dow);
+    const start = date.toISOString().slice(0, 10);
+    const endDate = new Date(date);
+    endDate.setUTCDate(endDate.getUTCDate() + 6);
+    const end = endDate.toISOString().slice(0, 10);
+    return all.filter((d) => d >= start && d <= end);
+  }, [sortedSwipes, range, selected]);
+
+  async function exportExcel() {
+    const XLSX = await import("xlsx");
+    const dates = reportDates;
+    if (!dates.length) {
+      setError("No attendance records in the selected export range.");
+      return;
+    }
+    const dateSet = new Set(dates);
+    const exportNow = new Date();
+    const currentToday = istDate(exportNow);
+    const selectedSwipes = sortedSwipes.filter((s) => dateSet.has(istDate(s.swipe_timestamp)));
+
+    const summary = dates.map((d) => {
+      const t = calculateDayFromSorted(sortedSwipes, d, exportNow);
+      const rows = t.rows;
+      const times = (type: SwipeType) =>
+        rows
+          .filter((s) => s.swipe_type === type)
+          .map((s) => istTime(s.swipe_timestamp))
+          .join(", ") || "—";
+      const x = d === currentToday ? expectedExit(t, exportNow) : { time: null };
+      return {
+        Date: d,
+        "G IN": times("G_IN"),
+        "G OUT": times("G_OUT"),
+        "Total Office Time": formatDuration(t.office),
+        "3 IN": times("3_IN"),
+        "3 OUT": times("3_OUT"),
+        "Total Third Floor Time": formatDuration(t.floor),
+        "Break/Outside Time": formatDuration(t.breakMs),
+        "Office Target Status": t.office >= requiredOfficeTime(t) ? "Complete" : "Incomplete",
+        "Third Floor Target Status": t.floor >= FLOOR_TARGET ? "Complete" : "Incomplete",
+        "Expected Logout Time": x.time ? istTime(x.time) : "—",
+        "Swipe Source": [...new Set(rows.map((s) => s.swipe_source))].join(", "),
+      };
+    });
+
+    const details = selectedSwipes.map((s) => ({
+      Date: istDate(s.swipe_timestamp),
+      Time: istTime(s.swipe_timestamp, true),
+      Swipe: swipeLabel[s.swipe_type],
+      Location: swipeLocation[s.swipe_type],
+      Source: s.swipe_source,
+    }));
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), "Daily Summary");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(details), "Swipe Details");
+    XLSX.writeFile(wb, "NeoMBS-Attendance.xlsx");
+  }
+
+  function selectDay(d: string) {
+    if (!isValidIsoDay(d)) return;
+    setSelected(d);
+    setMonth(d.slice(0, 7));
+  }
+
+  function moveMonth(n: number) {
+    const [y, m] = month.split("-").map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + n, 1));
+    setMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+
+  if (loading) {
+    return (
+      <main className="wrap">
+        <p>Loading NeoMBS…</p>
+      </main>
+    );
+  }
+
+  if ((resetSession && user) || !user) {
+    return (
+      <AuthView
+        resetSession={resetSession}
+        hasUser={!!user}
+        mode={mode}
+        email={email}
+        password={password}
+        newPassword={newPassword}
+        busy={busy}
+        error={error}
+        message={message}
+        onModeChange={setMode}
+        onEmailChange={setEmail}
+        onPasswordChange={setPassword}
+        onNewPasswordChange={setNewPassword}
+        onAuthSubmit={() => void authAction()}
+        onSaveNewPassword={() => void saveNewPassword()}
+      />
+    );
+  }
+
+  const historyRows = c.rows
+    .slice()
+    .sort((a, b) => Date.parse(b.swipe_timestamp) - Date.parse(a.swipe_timestamp));
+
+  return (
+    <main className="wrap" data-theme={dark ? "dark" : "light"}>
+      <header className="header">
+        <div>
+          <div className="brand">
+            NeoMBS <span style={{ color: "#60a5fa" }}>/ Attendance</span>
+          </div>
+          <div className="muted">
+            Personal attendance · IST (UTC+05:30) · Live time: {istTime(now, true)} IST
+          </div>
+        </div>
+        <div className="actions">
+          <button
+            onClick={() => setDark((d) => !d)}
+            title="Toggle theme"
+            aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {dark ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          <span className="muted">{user.email}</span>
+          <button onClick={() => db?.auth.signOut()}>
+            <LogOut size={15} /> Logout
+          </button>
+        </div>
+      </header>
+
+      <SwipeActionsPanel
+        isToday={isToday}
+        busy={busy}
+        refreshing={refreshing}
+        gInAllowed={gInAllowed}
+        totals={c}
+        onRecord={(t) => void record(t)}
+        onOpenAdd={openAdd}
+        onExportExcel={() => void exportExcel()}
+        onRefresh={() => {
+          if (user) void load(user.id);
+        }}
+      />
+
+      <CalendarPanel
+        sortedSwipes={sortedSwipes}
+        month={month}
+        selected={selected}
+        todayDay={todayDay}
+        todayTotals={todayTotals}
+        selectedSwipeCount={c.rows.length}
+        onSelectDay={selectDay}
+        onMoveMonth={moveMonth}
+      />
+
+      <div className="workspace">
+        <aside className="sidebar">
+          <div className="sidebar-label">WORKSPACE</div>
+          <button
+            className={activeView === "overview" ? "nav-item active" : "nav-item"}
+            onClick={() => setActiveView("overview")}
+          >
+            <LayoutDashboard size={17} /> Overview
+          </button>
+          <button
+            className={activeView === "records" ? "nav-item active" : "nav-item"}
+            onClick={() => setActiveView("records")}
+          >
+            <ClipboardList size={17} /> Swipe log & reports
+          </button>
+          <div className="sidebar-foot">
+            <span className="nav-dot" /> Live attendance
+          </div>
+        </aside>
+
+        <div className="workspace-content">
+          {activeView === "overview" && (
+            <OverviewPanel
+              selected={selected}
+              isToday={isToday}
+              now={now}
+              totals={c}
+              status={status}
+              guidance={guidance}
+              exit={exit}
+            />
+          )}
+
+          {activeView === "records" && (
+            <RecordsPanel
+              selected={selected}
+              now={now}
+              sortedSwipes={sortedSwipes}
+              historyRows={historyRows}
+              reportDates={reportDates}
+              range={range}
+              busy={busy}
+              auditOpen={auditOpen}
+              auditLoading={auditLoading}
+              auditRows={auditRows}
+              onSelectDay={selectDay}
+              onOpenEdit={openEdit}
+              onRemove={(s) => void remove(s)}
+              onRangeChange={setRange}
+              onExportExcel={() => void exportExcel()}
+              onToggleAudit={() => {
+                const next = !auditOpen;
+                setAuditOpen(next);
+                if (next && user && auditStale) void loadAudit(user.id);
+              }}
+              onRefreshAudit={() => {
+                if (user) void loadAudit(user.id);
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      <p className="foot">
+        Attendance data is stored in your Supabase account. Time display and daily grouping use
+        Asia/Kolkata (IST) with 12-hour AM/PM display. Expected exit is an estimate assuming
+        remaining work can be completed on the 3rd floor. Swipe edits and deletes are recorded in
+        the database audit log.
+      </p>
+
+      {error && (
+        <div className="guide error-banner banner-row" role="alert" aria-live="polite">
+          <span>{error}</span>
+          <button onClick={() => setError("")}>Dismiss</button>
+        </div>
+      )}
+
+      {message && (
+        <div className="guide good banner-row" role="status" aria-live="polite">
+          <span>{message}</span>
+          <button onClick={() => setMessage("")}>Dismiss</button>
+        </div>
+      )}
+
+      <ManualSwipeModal
+        open={manual}
+        editing={editing}
+        busy={busy}
+        form={form}
+        onFormChange={setForm}
+        onClose={() => setManual(false)}
+        onSave={() => void saveManual()}
+      />
+    </main>
+  );
+}
