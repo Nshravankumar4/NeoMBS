@@ -495,11 +495,8 @@ function readAudit_(auditSheet) {
 function doGet(e) {
   try {
     const action = (e && e.parameter && e.parameter.action) || "list";
-    if (action === "list") {
-      const cached = readSwipesCache_();
-      if (cached) return jsonOut_({ ok: true, swipes: cached });
-    }
-
+    // Always read the sheet for user-triggered refreshes. The old six-hour
+    // cache could hide manual sheet edits and recently committed writes.
     const wb = ensureWorkbook_();
     if (action === "audit") {
       return jsonOut_({ ok: true, audit: readAudit_(wb.auditSheet) });
