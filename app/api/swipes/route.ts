@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify(payload),
       redirect: "follow",
       cache: "no-store",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(25000),
     });
     const data = await parseAppsScriptResponse(res);
     if (!res.ok || data.ok === false) {

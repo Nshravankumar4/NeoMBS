@@ -18,15 +18,51 @@ const MAX_OPEN_SESSION_MS = 16 * 60 * 60 * 1000;
 const SWIPE_SHEET = "Swipes";
 const SUMMARY_SHEET = "Daily Summary";
 const AUDIT_SHEET = "Audit Log";
+const SWIPES_CACHE_KEY = "neombs_swipes_v1";
+const CACHE_TTL_SEC = 21600;
 
 const SWIPE_PRIORITY = { G_IN: 0, "3_OUT": 1, "3_IN": 2, G_OUT: 3 };
-const SWIPE_LABEL = { G_IN: "G IN", G_OUT: "G OUT", "3_IN": "3 IN", "3_OUT": "3 OUT" };
 const SWIPE_LOCATION = {
   G_IN: "Ground floor",
   G_OUT: "Ground floor",
   "3_IN": "3rd floor",
   "3_OUT": "3rd floor",
 };
+
+const SWIPE_HEADERS = [
+  "id",
+  "swipe_type",
+  "swipe_timestamp",
+  "swipe_source",
+  "ist_date",
+  "ist_time",
+  "location",
+  "created_at",
+  "updated_at",
+];
+
+const SUMMARY_HEADERS = [
+  "Date (IST)",
+  "G IN",
+  "G OUT",
+  "Total Office Time",
+  "3 IN",
+  "3 OUT",
+  "Total Third Floor Time",
+  "Break/Outside Time",
+  "Office Target Status",
+  "Third Floor Target Status",
+  "Swipe Source",
+];
+
+const AUDIT_HEADERS = [
+  "id",
+  "swipe_id",
+  "action",
+  "old_value",
+  "new_value",
+  "changed_at",
+];
 
 function getSpreadsheet_() {
   const active = SpreadsheetApp.getActiveSpreadsheet();
@@ -45,14 +81,15 @@ function getSpreadsheet_() {
   return created;
 }
 
-function ensureSheet_(ss, name, headers) {
-  let sheet = ss.getSheetByName(name);
+function initSheet_(ss, byName, name, headers) {
+  let sheet = byName[name];
+  let created = false;
   if (!sheet) {
     sheet = ss.insertSheet(name);
+    created = true;
   }
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(headers);
-    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+  if (created || sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
     sheet.setFrozenRows(1);
     if (name === SWIPE_SHEET) {
       sheet.getRange("C:C").setNumberFormat("@");
@@ -63,45 +100,41 @@ function ensureSheet_(ss, name, headers) {
 
 function ensureWorkbook_() {
   const ss = getSpreadsheet_();
-  const swipesSheet = ensureSheet_(ss, SWIPE_SHEET, [
-    "id",
-    "swipe_type",
-    "swipe_timestamp",
-    "swipe_source",
-    "ist_date",
-    "ist_time",
-    "location",
-    "created_at",
-    "updated_at",
-  ]);
-  const summarySheet = ensureSheet_(ss, SUMMARY_SHEET, [
-    "Date (IST)",
-    "G IN",
-    "G OUT",
-    "Total Office Time",
-    "3 IN",
-    "3 OUT",
-    "Total Third Floor Time",
-    "Break/Outside Time",
-    "Office Target Status",
-    "Third Floor Target Status",
-    "Swipe Source",
-  ]);
-  const auditSheet = ensureSheet_(ss, AUDIT_SHEET, [
-    "id",
-    "swipe_id",
-    "action",
-    "old_value",
-    "new_value",
-    "changed_at",
-  ]);
-  return { ss, swipesSheet, summarySheet, auditSheet };
+  const allSheets = ss.getSheets();
+  const byName = {};
+  for (let i = 0; i < allSheets.length; i++) {
+    byName[allSheets[i].getName()] = allSheets[i];
+  }
+  return {
+    ss: ss,
+    swipesSheet: initSheet_(ss, byName, SWIPE_SHEET, SWIPE_HEADERS),
+    summarySheet: initSheet_(ss, byName, SUMMARY_SHEET, SUMMARY_HEADERS),
+    auditSheet: initSheet_(ss, byName, AUDIT_SHEET, AUDIT_HEADERS),
+  };
 }
 
 function jsonOut_(payload) {
   return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
     ContentService.MimeType.JSON
   );
+}
+
+function saveSwipesCache_(publicSwipes) {
+  try {
+    const json = JSON.stringify(publicSwipes);
+    if (json.length < 95000) {
+      CacheService.getScriptCache().put(SWIPES_CACHE_KEY, json, CACHE_TTL_SEC);
+    }
+  } catch (e) {}
+}
+
+function readSwipesCache_() {
+  try {
+    const cached = CacheService.getScriptCache().get(SWIPES_CACHE_KEY);
+    return cached ? JSON.parse(cached) : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function istDate_(isoOrDate) {
@@ -132,14 +165,7 @@ function formatDuration_(ms) {
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return (
-    h +
-    "h " +
-    String(m).padStart(2, "0") +
-    "m " +
-    String(s).padStart(2, "0") +
-    "s"
-  );
+  return h + "h " + String(m).padStart(2, "0") + "m " + String(s).padStart(2, "0") + "s";
 }
 
 function isGInAllowed_(iso) {
@@ -218,19 +244,17 @@ function validateSwipes_(input) {
 }
 
 function readSwipes_(swipesSheet) {
-  const lastRow = swipesSheet.getLastRow();
-  if (lastRow <= 1) return [];
-  const values = swipesSheet.getRange(2, 1, lastRow - 1, 9).getValues();
+  const values = swipesSheet.getDataRange().getValues();
+  if (values.length <= 1) return [];
   const rows = [];
-  for (let i = 0; i < values.length; i++) {
+  for (let i = 1; i < values.length; i++) {
     const r = values[i];
     if (!r[0]) continue;
     rows.push({
-      rowNumber: i + 2,
+      rowNumber: i + 1,
       id: String(r[0]),
       swipe_type: String(r[1]),
-      swipe_timestamp:
-        r[2] instanceof Date ? r[2].toISOString() : String(r[2]),
+      swipe_timestamp: r[2] instanceof Date ? r[2].toISOString() : String(r[2]),
       swipe_source: String(r[3] || "AUTOMATIC"),
       created_at: r[7] ? String(r[7]) : "",
       updated_at: r[8] ? String(r[8]) : "",
@@ -373,55 +397,68 @@ function calculateDay_(all, day, now) {
   return { office: office, floor: floor, breakMs: breakMs, rows: rows };
 }
 
-function rebuildSummarySheet_(summarySheet, sortedSwipes) {
-  const lastRow = summarySheet.getLastRow();
-  if (lastRow > 1) {
-    summarySheet.getRange(2, 1, lastRow - 1, 11).clearContent();
-  }
+function buildSummaryRow_(sortedSwipes, day, now) {
+  const t = calculateDay_(sortedSwipes, day, now);
+  const times = function (type) {
+    return (
+      t.rows
+        .filter(function (s) {
+          return s.swipe_type === type;
+        })
+        .map(function (s) {
+          return istTime_(s.swipe_timestamp, false);
+        })
+        .join(", ") || "—"
+    );
+  };
+  const requiredOffice = OFFICE_TARGET + Math.max(0, t.breakMs - BREAK_ALLOWANCE);
+  const sources = {};
+  t.rows.forEach(function (s) {
+    sources[s.swipe_source] = true;
+  });
+  return [
+    day,
+    times("G_IN"),
+    times("G_OUT"),
+    formatDuration_(t.office),
+    times("3_IN"),
+    times("3_OUT"),
+    formatDuration_(t.floor),
+    formatDuration_(t.breakMs),
+    t.office >= requiredOffice ? "Complete" : "Incomplete",
+    t.floor >= FLOOR_TARGET ? "Complete" : "Incomplete",
+    Object.keys(sources).join(", "),
+  ];
+}
 
-  const dateMap = {};
-  for (let i = 0; i < sortedSwipes.length; i++) {
-    dateMap[istDate_(sortedSwipes[i].swipe_timestamp)] = true;
-  }
-  const dates = Object.keys(dateMap).sort();
-  if (!dates.length) return;
-
-  const now = new Date();
-  const rows = dates.map(function (d) {
-    const t = calculateDay_(sortedSwipes, d, now);
-    const times = function (type) {
-      return (
-        t.rows
-          .filter(function (s) {
-            return s.swipe_type === type;
-          })
-          .map(function (s) {
-            return istTime_(s.swipe_timestamp, false);
-          })
-          .join(", ") || "—"
-      );
-    };
-    const requiredOffice = OFFICE_TARGET + Math.max(0, t.breakMs - BREAK_ALLOWANCE);
-    const sources = {};
-    t.rows.forEach(function (s) {
-      sources[s.swipe_source] = true;
-    });
-    return [
-      d,
-      times("G_IN"),
-      times("G_OUT"),
-      formatDuration_(t.office),
-      times("3_IN"),
-      times("3_OUT"),
-      formatDuration_(t.floor),
-      formatDuration_(t.breakMs),
-      t.office >= requiredOffice ? "Complete" : "Incomplete",
-      t.floor >= FLOOR_TARGET ? "Complete" : "Incomplete",
-      Object.keys(sources).join(", "),
-    ];
+function updateSummaryForDay_(summarySheet, sortedSwipes, targetDay) {
+  const existing = summarySheet.getDataRange().getValues();
+  const hasSwipesForDay = sortedSwipes.some(function (s) {
+    return istDate_(s.swipe_timestamp) === targetDay;
   });
 
-  summarySheet.getRange(2, 1, rows.length, 11).setValues(rows);
+  let rowIdx = -1;
+  for (let i = 1; i < existing.length; i++) {
+    const cell = existing[i][0];
+    const cellDay =
+      cell instanceof Date ? Utilities.formatDate(cell, TZ, "yyyy-MM-dd") : String(cell);
+    if (cellDay === targetDay) {
+      rowIdx = i + 1;
+      break;
+    }
+  }
+
+  if (!hasSwipesForDay) {
+    if (rowIdx > 0) summarySheet.deleteRow(rowIdx);
+    return;
+  }
+
+  const rowValues = buildSummaryRow_(sortedSwipes, targetDay, new Date());
+  if (rowIdx > 0) {
+    summarySheet.getRange(rowIdx, 1, 1, 11).setValues([rowValues]);
+  } else {
+    summarySheet.appendRow(rowValues);
+  }
 }
 
 function appendAudit_(auditSheet, swipeId, action, oldValue, newValue) {
@@ -437,13 +474,11 @@ function appendAudit_(auditSheet, swipeId, action, oldValue, newValue) {
 }
 
 function readAudit_(auditSheet) {
-  const lastRow = auditSheet.getLastRow();
-  if (lastRow <= 1) return [];
-  const count = Math.min(100, lastRow - 1);
-  const startRow = lastRow - count + 1;
-  const values = auditSheet.getRange(startRow, 1, count, 6).getValues();
+  const values = auditSheet.getDataRange().getValues();
+  if (values.length <= 1) return [];
+  const start = Math.max(1, values.length - 100);
   const items = [];
-  for (let i = values.length - 1; i >= 0; i--) {
+  for (let i = values.length - 1; i >= start; i--) {
     const r = values[i];
     items.push({
       id: Number(r[0]),
@@ -459,12 +494,19 @@ function readAudit_(auditSheet) {
 
 function doGet(e) {
   try {
-    const wb = ensureWorkbook_();
     const action = (e && e.parameter && e.parameter.action) || "list";
+    if (action === "list") {
+      const cached = readSwipesCache_();
+      if (cached) return jsonOut_({ ok: true, swipes: cached });
+    }
+
+    const wb = ensureWorkbook_();
     if (action === "audit") {
       return jsonOut_({ ok: true, audit: readAudit_(wb.auditSheet) });
     }
+
     const swipes = readSwipes_(wb.swipesSheet).map(toPublicSwipe_);
+    saveSwipesCache_(swipes);
     return jsonOut_({ ok: true, swipes: swipes });
   } catch (err) {
     return jsonOut_({ ok: false, error: err && err.message ? err.message : String(err) });
@@ -492,11 +534,9 @@ function doPost(e) {
         return x.id === rec.id;
       });
       if (duplicate) {
-        return jsonOut_({
-          ok: true,
-          swipe: rec,
-          swipes: existing.map(toPublicSwipe_),
-        });
+        const pub = existing.map(toPublicSwipe_);
+        saveSwipesCache_(pub);
+        return jsonOut_({ ok: true, swipe: rec, swipes: pub });
       }
 
       const candidate = existing.concat([rec]);
@@ -516,12 +556,10 @@ function doPost(e) {
       ]);
       appendAudit_(wb.auditSheet, rec.id, "INSERT", null, rec);
       const updatedList = sortSwipes_(candidate);
-      rebuildSummarySheet_(wb.summarySheet, updatedList);
-      return jsonOut_({
-        ok: true,
-        swipe: rec,
-        swipes: updatedList.map(toPublicSwipe_),
-      });
+      updateSummaryForDay_(wb.summarySheet, updatedList, istDate_(rec.swipe_timestamp));
+      const pub = updatedList.map(toPublicSwipe_);
+      saveSwipesCache_(pub);
+      return jsonOut_({ ok: true, swipe: rec, swipes: pub });
     }
 
     if (action === "update") {
@@ -562,12 +600,13 @@ function doPost(e) {
         ]);
       appendAudit_(wb.auditSheet, targetId, "UPDATE", toPublicSwipe_(oldRow), updated);
       const updatedList = sortSwipes_(candidate);
-      rebuildSummarySheet_(wb.summarySheet, updatedList);
-      return jsonOut_({
-        ok: true,
-        swipe: updated,
-        swipes: updatedList.map(toPublicSwipe_),
-      });
+      const oldDay = istDate_(oldRow.swipe_timestamp);
+      const newDay = istDate_(updated.swipe_timestamp);
+      updateSummaryForDay_(wb.summarySheet, updatedList, oldDay);
+      if (newDay !== oldDay) updateSummaryForDay_(wb.summarySheet, updatedList, newDay);
+      const pub = updatedList.map(toPublicSwipe_);
+      saveSwipesCache_(pub);
+      return jsonOut_({ ok: true, swipe: updated, swipes: pub });
     }
 
     if (action === "delete") {
@@ -591,8 +630,10 @@ function doPost(e) {
       wb.swipesSheet.deleteRow(oldRow.rowNumber);
       appendAudit_(wb.auditSheet, targetId, "DELETE", toPublicSwipe_(oldRow), null);
       const updatedList = sortSwipes_(candidate);
-      rebuildSummarySheet_(wb.summarySheet, updatedList);
-      return jsonOut_({ ok: true, swipes: updatedList.map(toPublicSwipe_) });
+      updateSummaryForDay_(wb.summarySheet, updatedList, istDate_(oldRow.swipe_timestamp));
+      const pub = updatedList.map(toPublicSwipe_);
+      saveSwipesCache_(pub);
+      return jsonOut_({ ok: true, swipes: pub });
     }
 
     return jsonOut_({ ok: false, error: "Unknown action: " + action });
@@ -602,4 +643,3 @@ function doPost(e) {
     lock.releaseLock();
   }
 }
-

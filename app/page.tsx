@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, LayoutDashboard, LogOut, Moon, Sun } from "lucide-react";
 import {
   calculateDayFromSorted,
@@ -74,7 +74,9 @@ export default function App() {
   const [month, setMonth] = useState(() => getTodayIst().slice(0, 7));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pendingSaves, setPendingSaves] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -116,6 +118,7 @@ export default function App() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
+      await syncQueueRef.current;
       const fresh = await fetchSheetSwipes();
       setSwipes(fresh);
       try {
@@ -326,73 +329,96 @@ export default function App() {
           ? "Not logged in"
           : "Outside office";
 
-  async function record(type: SwipeType) {
+  function record(type: SwipeType) {
     if (!isToday) return;
-    setBusy(true);
     setError("");
-    setMessage("");
-    try {
-      const rec: Swipe = {
-        id: crypto.randomUUID(),
-        swipe_type: type,
-        swipe_timestamp: new Date().toISOString(),
-        swipe_source: "AUTOMATIC",
-      };
-      const invalid = validateSwipes([...sortedSwipes, rec]);
-      if (invalid) throw new Error(invalid);
+    const rec: Swipe = {
+      id: crypto.randomUUID(),
+      swipe_type: type,
+      swipe_timestamp: new Date().toISOString(),
+      swipe_source: "AUTOMATIC",
+    };
+    const nextCandidate = sortSwipes([...sortedSwipes, rec]);
+    const invalid = validateSwipes(nextCandidate);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
 
-      const previous = swipes;
-      setSwipes((prev) => sortSwipes([...prev, rec]));
-      setMessage(`${swipeLabel[type]} saving to Google Sheet…`);
-      try {
-        const res = await postSheetAction(
-          {
-            action: "insert",
-            id: rec.id,
-            swipe_type: type,
-            swipe_timestamp: rec.swipe_timestamp,
-            swipe_source: "AUTOMATIC",
-          },
-          AbortSignal.timeout(20000)
-        );
-        const fresh = sortSwipes(res.swipes || [...previous, res.swipe || rec]);
-        setSwipes(fresh);
+    // Update UI & local cache immediately; sync to Google Sheets sequentially in background.
+    setSwipes(nextCandidate);
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify(nextCandidate));
+    } catch {}
+    setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
+    setPendingSaves((n) => n + 1);
+
+    syncQueueRef.current = syncQueueRef.current
+      .then(async () => {
         try {
-          sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
-        } catch {}
-        setAuditStale(true);
-        if (auditOpen) void loadAudit();
-        setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
-      } catch (saveError) {
-        if (saveError instanceof UnauthorizedError) {
-          clearSessionState();
-          throw saveError;
-        }
-        try {
-          const fresh = await fetchSheetSwipes(AbortSignal.timeout(8000));
-          setSwipes(fresh);
-          if (fresh.some((s) => s.id === rec.id)) {
-            setAuditStale(true);
-            if (auditOpen) void loadAudit();
-            setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
+          const res = await postSheetAction(
+            {
+              action: "insert",
+              id: rec.id,
+              swipe_type: type,
+              swipe_timestamp: rec.swipe_timestamp,
+              swipe_source: "AUTOMATIC",
+            },
+            AbortSignal.timeout(25000)
+          );
+          if (res.swipes) {
+            const serverSwipes = sortSwipes(res.swipes);
+            setSwipes((curr) => {
+              const merged = [...serverSwipes];
+              for (const s of curr) {
+                if (!serverSwipes.some((x) => x.id === s.id) && s.id !== rec.id) {
+                  merged.push(s);
+                }
+              }
+              const sorted = sortSwipes(merged);
+              try {
+                sessionStorage.setItem(CACHE_KEY, JSON.stringify(sorted));
+              } catch {}
+              return sorted;
+            });
+          }
+          setAuditStale(true);
+        } catch (saveError) {
+          if (saveError instanceof UnauthorizedError) {
+            clearSessionState();
+            setError(saveError.message);
             return;
           }
-        } catch {}
-        setSwipes(previous);
-        setMessage("");
-        throw saveError;
-      }
-    } catch (e) {
-      setMessage("");
-      const err = e as Error;
-      setError(
-        err.name === "TimeoutError" || err.name === "AbortError"
-          ? "Google Sheets did not respond within 20 seconds. Check your connection and tap Refresh data before trying another swipe."
-          : err.message || "Unable to save swipe."
-      );
-    } finally {
-      setBusy(false);
-    }
+          try {
+            const fresh = await fetchSheetSwipes(AbortSignal.timeout(10000));
+            if (fresh.some((s) => s.id === rec.id)) {
+              setSwipes(fresh);
+              try {
+                sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+              } catch {}
+              setAuditStale(true);
+              return;
+            }
+          } catch {}
+          setSwipes((curr) => {
+            const rolledBack = curr.filter((s) => s.id !== rec.id);
+            try {
+              sessionStorage.setItem(CACHE_KEY, JSON.stringify(rolledBack));
+            } catch {}
+            return rolledBack;
+          });
+          setMessage("");
+          const err = saveError as Error;
+          setError(
+            err.name === "TimeoutError" || err.name === "AbortError"
+              ? "Google Sheets did not respond in time. Tap Refresh data to check your sheet."
+              : err.message || "Unable to save swipe to Google Sheets."
+          );
+        }
+      })
+      .finally(() => {
+        setPendingSaves((n) => Math.max(0, n - 1));
+      });
   }
 
   function openAdd() {
@@ -434,6 +460,7 @@ export default function App() {
       }
 
       setBusy(true);
+      await syncQueueRef.current;
       const res = await postSheetAction({
         action: editing ? "update" : "insert",
         id: rec.id,
@@ -473,6 +500,7 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
+      await syncQueueRef.current;
       const res = await postSheetAction({ action: "delete", id: s.id });
       const fresh = sortSwipes(res.swipes || candidate);
       setSwipes(fresh);
@@ -628,7 +656,7 @@ export default function App() {
         refreshing={refreshing}
         gInAllowed={gInAllowed}
         totals={c}
-        onRecord={(t) => void record(t)}
+        onRecord={(t) => record(t)}
         onOpenAdd={openAdd}
         onExportExcel={() => void exportExcel()}
         onRefresh={() => void load()}
@@ -679,7 +707,8 @@ export default function App() {
             <ClipboardList size={17} /> Swipe log & reports
           </button>
           <div className="sidebar-foot">
-            <span className="nav-dot" /> Google Sheet live
+            <span className="nav-dot" />{" "}
+            {pendingSaves > 0 ? `Syncing (${pendingSaves})…` : "Google Sheet live"}
           </div>
         </aside>
 
