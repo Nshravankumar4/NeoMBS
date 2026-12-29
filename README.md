@@ -31,7 +31,7 @@ Check the expected swip will be showing wrong check.and check some this is wrong
 Next.js 15 + React + TypeScript + Google Sheets (via Google Apps Script) + Vercel. All business-day grouping and visible timestamps use **Asia/Kolkata**. The UI uses **12-hour AM/PM time**; stored timestamps remain ISO-8601 UTC.
 
 ## Features
-- Simple User ID / Password login gate (defaults: `Admin` / `Shravan`, configurable via environment variables) with signed `HttpOnly` session cookie.
+- User ID / Password login with a signed `HttpOnly` session cookie. Credentials and signing secret must be configured; there are no default credentials.
 - Live **Google Sheets** storage via Google Apps Script Web App (`Swipes`, `Daily Summary`, and `Audit Log` sheets updated automatically).
 - Four swipe actions (`G IN`, `G OUT`, `3 IN`, `3 OUT`) with immediate timestamp capture.
 - Chronological swipe validation and stale prior-day session protection.
@@ -42,14 +42,12 @@ Next.js 15 + React + TypeScript + Google Sheets (via Google Apps Script) + Verce
 ## Setup (Google Sheets + Apps Script)
 1. Open the Google Sheet where you want live attendance stored (or open **Extensions → Apps Script** from your Sheet).
 2. Copy the entire contents of `google-apps-script/Code.gs` into your Apps Script editor (`Code.gs`) and save.
-3. Click **Deploy → Manage deployments → Edit (pencil) → New version → Deploy**:
+3. In **Apps Script → Project Settings → Script properties**, add `API_KEY` with a unique random value of at least 32 characters. Keep it private.
+4. Click **Deploy → Manage deployments → Edit (pencil) → New version → Deploy**:
    - Execute as: **Me**
    - Who has access: **Anyone**
-4. Set environment variables in `.env.local` (or Vercel Environment Variables) if overriding defaults:
-   - `GOOGLE_SCRIPT_URL=https://script.google.com/macros/s/AKfycbyAOY7u0v69usf6jpbm84l6AltKX261bFsReJab0C_g9oxd9xeDUbIM-gEY7FqcPdQYzg/exec`
-   - `AUTH_USER_ID=Admin`
-   - `AUTH_PASSWORD=Shravan`
-5. Install and run:
+5. Set all variables from `.env.example` in Vercel (and locally in `.env.local`). Use unique secrets; `GOOGLE_SCRIPT_API_KEY` must exactly match the Apps Script `API_KEY` property.
+6. Install and run:
    ```bash
    npm install
    npm run dev
