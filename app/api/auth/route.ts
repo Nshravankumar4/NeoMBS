@@ -4,6 +4,7 @@ import {
   getAuthenticatedUser,
   SESSION_COOKIE,
   verifyCredentials,
+  isAuthConfigured,
 } from "@/lib/auth";
 
 export async function GET(req: NextRequest) {
@@ -15,6 +16,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAuthConfigured()) {
+    return NextResponse.json({ error: "Login is not configured. Set AUTH_USER_ID, AUTH_PASSWORD, and a 32+ character AUTH_SECRET in Vercel." }, { status: 503 });
+  }
   try {
     const body = (await req.json()) as { userId?: string; password?: string };
     const userId = String(body.userId || "");
