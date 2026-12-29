@@ -1,8 +1,11 @@
+import dns from "node:dns";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth";
 
+dns.setDefaultResultOrder("ipv4first");
+
 const DEFAULT_GOOGLE_SCRIPT_URL =
-  "https://script.google.com/macros/s/AKfycbzLHc-3jbAXHT0Px1tR_sJN_0KHYZWFEEuvb0UIhy0bbL1LeAPuKv1jFb-vfV5X35uvmg/exec";
+  "https://script.google.com/macros/s/AKfycbyAOY7u0v69usf6jpbm84l6AltKX261bFsReJab0C_g9oxd9xeDUbIM-gEY7FqcPdQYzg/exec";
 
 function getScriptUrl(): string {
   return process.env.GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL;
@@ -84,7 +87,7 @@ export async function POST(req: NextRequest) {
       {
         error:
           err.name === "TimeoutError" || err.name === "AbortError"
-            ? "Google Sheets did not respond within 20 seconds. Tap Refresh data before retrying."
+            ? "Google Sheets did not respond within 25 seconds. Tap Refresh data before retrying."
             : err.message || "Failed to save swipe to Google Sheets.",
       },
       { status: 502 }
