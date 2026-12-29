@@ -492,8 +492,16 @@ function readAudit_(auditSheet) {
   return items;
 }
 
+function isAuthorized_(providedKey) {
+  const expectedKey = PropertiesService.getScriptProperties().getProperty("API_KEY");
+  return Boolean(expectedKey && expectedKey.length >= 32 && providedKey && providedKey === expectedKey);
+}
+
 function doGet(e) {
   try {
+    if (!isAuthorized_(e && e.parameter && e.parameter.key)) {
+      return jsonOut_({ ok: false, error: "Unauthorized backend request." });
+    }
     const action = (e && e.parameter && e.parameter.action) || "list";
     // Always read the sheet for user-triggered refreshes. The old six-hour
     // cache could hide manual sheet edits and recently committed writes.
@@ -511,10 +519,14 @@ function doGet(e) {
 }
 
 function doPost(e) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  let lock;
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    if (!isAuthorized_(body.api_key)) {
+      return jsonOut_({ ok: false, error: "Unauthorized backend request." });
+    }
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
     const action = body.action;
     const wb = ensureWorkbook_();
     const existing = readSwipes_(wb.swipesSheet);
@@ -637,6 +649,6 @@ function doPost(e) {
   } catch (err) {
     return jsonOut_({ ok: false, error: err && err.message ? err.message : String(err) });
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
