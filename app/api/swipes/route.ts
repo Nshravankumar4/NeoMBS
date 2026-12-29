@@ -1,0 +1,89 @@
+import { NextRequest, NextResponse } from "next/server";
+
+const DEFAULT_GOOGLE_SCRIPT_URL =
+  "https://script.google.com/macros/s/AKfycbwzB_uszljhQH0ytdEl9qfUEIbd0uGOtrH8iUm4xhabsrkYr-IZF0joV6WOePvBOyOPYg/exec";
+
+function getScriptUrl(): string {
+  return (
+    process.env.GOOGLE_SCRIPT_URL ||
+    process.env.NEXT_PUBLIC_GOOGLE_SCRIPT_URL ||
+    DEFAULT_GOOGLE_SCRIPT_URL
+  );
+}
+
+async function parseAppsScriptResponse(res: Response) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as { ok?: boolean; error?: string; [key: string]: unknown };
+  } catch {
+    throw new Error(
+      "Google Apps Script returned an unexpected response. Ensure Code.gs is pasted, saved, and deployed as a Web App with 'Who has access: Anyone'."
+    );
+  }
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const resource = req.nextUrl.searchParams.get("resource") === "audit" ? "audit" : "list";
+    const url = `${getScriptUrl()}?action=${resource}`;
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await parseAppsScriptResponse(res);
+    if (!res.ok || data.ok === false) {
+      return NextResponse.json(
+        { error: data.error || "Failed to load data from Google Sheets." },
+        { status: 502 }
+      );
+    }
+    return NextResponse.json(data);
+  } catch (e) {
+    const err = e as Error;
+    return NextResponse.json(
+      {
+        error:
+          err.name === "TimeoutError" || err.name === "AbortError"
+            ? "Google Sheets timed out. Please try again."
+            : err.message || "Failed to reach Google Apps Script.",
+      },
+      { status: 502 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const payload = await req.json();
+    const res = await fetch(getScriptUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload),
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await parseAppsScriptResponse(res);
+    if (!res.ok || data.ok === false) {
+      return NextResponse.json(
+        { error: data.error || "Google Sheets rejected the attendance update." },
+        { status: 400 }
+      );
+    }
+    return NextResponse.json(data);
+  } catch (e) {
+    const err = e as Error;
+    return NextResponse.json(
+      {
+        error:
+          err.name === "TimeoutError" || err.name === "AbortError"
+            ? "Google Sheets did not respond within 20 seconds. Tap Refresh data before retrying."
+            : err.message || "Failed to save swipe to Google Sheets.",
+      },
+      { status: 502 }
+    );
+  }
+}
+

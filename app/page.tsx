@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ClipboardList, LayoutDashboard, LogOut, Moon, Sun } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { ClipboardList, LayoutDashboard, Moon, Sun } from "lucide-react";
 import {
   calculateDayFromSorted,
   expectedExit,
@@ -23,27 +22,42 @@ import {
   type Swipe,
   type SwipeType,
 } from "@/lib/attendance";
-import { AuthView, type AuthMode } from "@/components/AuthView";
 import { SwipeActionsPanel } from "@/components/SwipeActionsPanel";
 import { CalendarPanel } from "@/components/CalendarPanel";
 import { OverviewPanel, type GuidanceInfo } from "@/components/OverviewPanel";
 import { RecordsPanel, type AuditRow } from "@/components/RecordsPanel";
 import { ManualSwipeModal, type ManualFormState } from "@/components/ManualSwipeModal";
 
-type User = { id: string; email?: string };
-
-const SWIPE_PAGE_SIZE = 1000;
+const CACHE_KEY = "neombs_swipes_sheet";
 const getTodayIst = () => istDate(new Date());
 
 function buildEmptyForm(): ManualFormState {
   return { type: "G_IN", date: getTodayIst(), time: "09:00 AM" };
 }
 
+async function fetchSheetSwipes(signal?: AbortSignal): Promise<Swipe[]> {
+  const res = await fetch("/api/swipes", { cache: "no-store", signal });
+  const data = (await res.json()) as { swipes?: Swipe[]; error?: string };
+  if (!res.ok) throw new Error(data.error || "Failed to load swipes from Google Sheets.");
+  return sortSwipes((data.swipes || []) as Swipe[]);
+}
+
+async function postSheetAction(
+  payload: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<{ swipe?: Swipe; swipes?: Swipe[] }> {
+  const res = await fetch("/api/swipes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const data = (await res.json()) as { swipe?: Swipe; swipes?: Swipe[]; error?: string };
+  if (!res.ok) throw new Error(data.error || "Failed to save to Google Sheets.");
+  return data;
+}
+
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<AuthMode>("login");
   const [swipes, setSwipes] = useState<Swipe[]>([]);
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [auditStale, setAuditStale] = useState(true);
@@ -55,8 +69,6 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const [resetSession, setResetSession] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
   const [manual, setManual] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<ManualFormState>(buildEmptyForm);
@@ -65,14 +77,6 @@ export default function App() {
   const [activeView, setActiveView] = useState<"overview" | "records">("overview");
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLoading, setAuditLoading] = useState(false);
-
-  const db = useMemo(() => {
-    try {
-      return supabase();
-    } catch {
-      return null;
-    }
-  }, []);
 
   // Load persisted theme preference on mount and keep <html> data-theme in sync.
   useEffect(() => {
@@ -90,119 +94,52 @@ export default function App() {
     } catch {}
   }, [dark]);
 
-  const fetchAllSwipes = useCallback(
-    async (uid: string, signal?: AbortSignal): Promise<Swipe[]> => {
-      if (!db) return [];
-      // Fetch in pages so users with >1,000 rows aren't silently truncated by PostgREST.
-      const allRows: Swipe[] = [];
-      for (let from = 0; ; from += SWIPE_PAGE_SIZE) {
-        let query = db
-          .from("attendance_swipes")
-          .select("id,user_id,swipe_type,swipe_timestamp,swipe_source")
-          .eq("user_id", uid)
-          .order("swipe_timestamp", { ascending: true })
-          .range(from, from + SWIPE_PAGE_SIZE - 1);
-        if (signal) query = query.abortSignal(signal);
-
-        const { data, error: fetchError } = await query;
-        if (fetchError) throw fetchError;
-        const batch = (data || []) as Swipe[];
-        allRows.push(...batch);
-        if (batch.length < SWIPE_PAGE_SIZE) break;
-      }
-      return sortSwipes(allRows);
-    },
-    [db]
-  );
-
-  const load = useCallback(
-    async (uid: string) => {
-      if (!db) return;
-      setRefreshing(true);
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const fresh = await fetchSheetSwipes();
+      setSwipes(fresh);
       try {
-        const fresh = await fetchAllSwipes(uid);
-        setSwipes(fresh);
-        try {
-          sessionStorage.setItem(`neombs_swipes_${uid}`, JSON.stringify(fresh));
-        } catch {}
-        setError("");
-      } catch (e) {
-        setError((e as Error).message);
-      } finally {
-        setRefreshing(false);
-      }
-    },
-    [db, fetchAllSwipes]
-  );
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+      } catch {}
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
-  const loadAudit = useCallback(
-    async (uid: string) => {
-      if (!db) return;
-      setAuditLoading(true);
-      try {
-        const { data, error: fetchError } = await db
-          .from("attendance_audit_logs")
-          .select("id,swipe_id,action,old_value,new_value,changed_at")
-          .eq("user_id", uid)
-          .order("changed_at", { ascending: false })
-          .limit(100);
-        if (fetchError) throw fetchError;
-        setAuditRows((data || []) as AuditRow[]);
-        setAuditStale(false);
-      } catch (e) {
-        setError((e as Error).message);
-      } finally {
-        setAuditLoading(false);
-      }
-    },
-    [db]
-  );
+  const loadAudit = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const res = await fetch("/api/swipes?resource=audit", { cache: "no-store" });
+      const data = (await res.json()) as { audit?: AuditRow[]; error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to load audit log.");
+      setAuditRows((data.audit || []) as AuditRow[]);
+      setAuditStale(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!db) {
-      setLoading(false);
-      setError(
-        "Supabase setup is required. Follow the setup instructions in README.md, run supabase/schema.sql and add the two NEXT_PUBLIC_SUPABASE values to Vercel."
-      );
-      return;
-    }
-
-    // INITIAL_SESSION is the single source of truth; avoid a parallel getSession()
-    // request that used to trigger a second full attendance load.
-    const {
-      data: { subscription },
-    } = db.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY") setResetSession(true);
-      const u = session?.user || null;
-      setUser(u ? { id: u.id, email: u.email } : null);
-      if (u) {
-        if (event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
-          let hasCache = false;
-          try {
-            const cached = sessionStorage.getItem(`neombs_swipes_${u.id}`);
-            if (cached) {
-              const parsed = JSON.parse(cached);
-              if (Array.isArray(parsed)) {
-                setSwipes(sortSwipes(parsed as Swipe[]));
-                hasCache = true;
-              }
-            }
-          } catch {}
-          if (hasCache) setLoading(false);
-          queueMicrotask(() => {
-            void load(u.id).finally(() => setLoading(false));
-          });
+    let hasCache = false;
+    try {
+      const cached = sessionStorage.getItem(CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) {
+          setSwipes(sortSwipes(parsed as Swipe[]));
+          hasCache = true;
         }
-      } else {
-        setSwipes([]);
-        setAuditRows([]);
-        setAuditStale(true);
-        setLoading(false);
       }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [db, load]);
+    } catch {}
+    if (hasCache) setLoading(false);
+    void load().finally(() => setLoading(false));
+  }, [load]);
 
   useEffect(() => {
     if (activeView !== "overview") return;
@@ -310,60 +247,14 @@ export default function App() {
           ? "Inside office"
           : "Outside office";
 
-  async function authAction() {
-    if (!db) return;
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      if (mode === "reset") {
-        const { error: authErr } = await db.auth.resetPasswordForEmail(email);
-        if (authErr) throw authErr;
-        setMessage("Password reset email sent.");
-      } else if (mode === "signup") {
-        const { error: authErr } = await db.auth.signUp({ email, password });
-        if (authErr) throw authErr;
-        setMessage("Account created. Check your email if confirmation is enabled.");
-      } else {
-        const { error: authErr } = await db.auth.signInWithPassword({ email, password });
-        if (authErr) throw authErr;
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveNewPassword() {
-    if (!db || newPassword.length < 8) {
-      setError("Choose a password with at least 8 characters.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const { error: updateErr } = await db.auth.updateUser({ password: newPassword });
-      if (updateErr) throw updateErr;
-      setResetSession(false);
-      setNewPassword("");
-      setMessage("Password updated successfully.");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function record(type: SwipeType) {
-    if (!db || !user || !isToday) return;
+    if (!isToday) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
       const rec: Swipe = {
         id: crypto.randomUUID(),
-        user_id: user.id,
         swipe_type: type,
         swipe_timestamp: new Date().toISOString(),
         swipe_source: "AUTOMATIC",
@@ -373,35 +264,33 @@ export default function App() {
 
       const previous = swipes;
       setSwipes((prev) => sortSwipes([...prev, rec]));
-      setMessage(`${swipeLabel[type]} saving…`);
+      setMessage(`${swipeLabel[type]} saving to Google Sheet…`);
       try {
-        const { data, error: insertErr } = await db
-          .from("attendance_swipes")
-          .insert({
+        const res = await postSheetAction(
+          {
+            action: "insert",
             id: rec.id,
-            user_id: user.id,
             swipe_type: type,
             swipe_timestamp: rec.swipe_timestamp,
             swipe_source: "AUTOMATIC",
-          })
-          .abortSignal(AbortSignal.timeout(20000))
-          .select("id,user_id,swipe_type,swipe_timestamp,swipe_source")
-          .single();
-        if (insertErr) throw insertErr;
-        setSwipes((prev) => prev.map((s) => (s.id === rec.id ? (data as Swipe) : s)));
+          },
+          AbortSignal.timeout(20000)
+        );
+        const fresh = sortSwipes(res.swipes || [...previous, res.swipe || rec]);
+        setSwipes(fresh);
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+        } catch {}
         setAuditStale(true);
-        if (auditOpen) void loadAudit(user.id);
+        if (auditOpen) void loadAudit();
         setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
       } catch (saveError) {
-        // A timed-out response can be ambiguous: the server may have committed
-        // the swipe even though the browser did not receive its reply. Re-read by
-        // user before rolling back so we never encourage a duplicate swipe.
         try {
-          const fresh = await fetchAllSwipes(user.id, AbortSignal.timeout(8000));
+          const fresh = await fetchSheetSwipes(AbortSignal.timeout(8000));
           setSwipes(fresh);
           if (fresh.some((s) => s.id === rec.id)) {
             setAuditStale(true);
-            if (auditOpen) void loadAudit(user.id);
+            if (auditOpen) void loadAudit();
             setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
             return;
           }
@@ -415,7 +304,7 @@ export default function App() {
       const err = e as Error;
       setError(
         err.name === "TimeoutError" || err.name === "AbortError"
-          ? "Supabase did not respond within 20 seconds. Check your connection and tap Refresh data before trying another swipe."
+          ? "Google Sheets did not respond within 20 seconds. Check your connection and tap Refresh data before trying another swipe."
           : err.message || "Unable to save swipe."
       );
     } finally {
@@ -440,13 +329,11 @@ export default function App() {
   }
 
   async function saveManual() {
-    if (!db || !user) return;
     setError("");
     try {
       const timestamp = localDateTimeToIso(form.date, form.time);
       const rec: Swipe = {
         id: editing || crypto.randomUUID(),
-        user_id: user.id,
         swipe_type: form.type,
         swipe_timestamp: timestamp,
         swipe_source: "MANUAL",
@@ -464,29 +351,22 @@ export default function App() {
       }
 
       setBusy(true);
-      const result = editing
-        ? await db
-            .from("attendance_swipes")
-            .update({
-              swipe_type: form.type,
-              swipe_timestamp: timestamp,
-              swipe_source: "MANUAL",
-            })
-            .eq("id", editing)
-            .eq("user_id", user.id)
-        : await db.from("attendance_swipes").insert({
-            user_id: user.id,
-            swipe_type: form.type,
-            swipe_timestamp: timestamp,
-            swipe_source: "MANUAL",
-          });
-
-      if (result.error) throw result.error;
-      await load(user.id);
+      const res = await postSheetAction({
+        action: editing ? "update" : "insert",
+        id: rec.id,
+        swipe_type: form.type,
+        swipe_timestamp: timestamp,
+        swipe_source: "MANUAL",
+      });
+      const fresh = sortSwipes(res.swipes || candidate);
+      setSwipes(fresh);
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+      } catch {}
       setAuditStale(true);
-      if (auditOpen) void loadAudit(user.id);
+      if (auditOpen) void loadAudit();
       setManual(false);
-      setMessage("Manual swipe saved. Attendance recalculated.");
+      setMessage("Manual swipe saved to Google Sheet. Attendance recalculated.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -495,7 +375,6 @@ export default function App() {
   }
 
   async function remove(s: Swipe) {
-    if (!db || !user) return;
     const candidate = sortedSwipes.filter((x) => x.id !== s.id);
     const invalid = validateSwipes(candidate);
     if (invalid) {
@@ -508,20 +387,22 @@ export default function App() {
       return;
     }
     setBusy(true);
-    const { error: deleteErr } = await db
-      .from("attendance_swipes")
-      .delete()
-      .eq("id", s.id)
-      .eq("user_id", user.id);
-    if (deleteErr) {
-      setError(deleteErr.message);
-    } else {
-      await load(user.id);
+    setError("");
+    try {
+      const res = await postSheetAction({ action: "delete", id: s.id });
+      const fresh = sortSwipes(res.swipes || candidate);
+      setSwipes(fresh);
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+      } catch {}
       setAuditStale(true);
-      if (auditOpen) void loadAudit(user.id);
-      setMessage("Swipe deleted. Audit history retained.");
+      if (auditOpen) void loadAudit();
+      setMessage("Swipe deleted from Google Sheet. Audit history retained.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   const reportDates = useMemo(() => {
@@ -611,28 +492,6 @@ export default function App() {
     );
   }
 
-  if ((resetSession && user) || !user) {
-    return (
-      <AuthView
-        resetSession={resetSession}
-        hasUser={!!user}
-        mode={mode}
-        email={email}
-        password={password}
-        newPassword={newPassword}
-        busy={busy}
-        error={error}
-        message={message}
-        onModeChange={setMode}
-        onEmailChange={setEmail}
-        onPasswordChange={setPassword}
-        onNewPasswordChange={setNewPassword}
-        onAuthSubmit={() => void authAction()}
-        onSaveNewPassword={() => void saveNewPassword()}
-      />
-    );
-  }
-
   const historyRows = c.rows
     .slice()
     .sort((a, b) => Date.parse(b.swipe_timestamp) - Date.parse(a.swipe_timestamp));
@@ -656,10 +515,7 @@ export default function App() {
           >
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <span className="muted">{user.email}</span>
-          <button onClick={() => db?.auth.signOut()}>
-            <LogOut size={15} /> Logout
-          </button>
+          <span className="window-note">Live Google Sheet sync</span>
         </div>
       </header>
 
@@ -672,9 +528,7 @@ export default function App() {
         onRecord={(t) => void record(t)}
         onOpenAdd={openAdd}
         onExportExcel={() => void exportExcel()}
-        onRefresh={() => {
-          if (user) void load(user.id);
-        }}
+        onRefresh={() => void load()}
       />
 
       <CalendarPanel
@@ -704,7 +558,7 @@ export default function App() {
             <ClipboardList size={17} /> Swipe log & reports
           </button>
           <div className="sidebar-foot">
-            <span className="nav-dot" /> Live attendance
+            <span className="nav-dot" /> Google Sheet live
           </div>
         </aside>
 
@@ -741,21 +595,19 @@ export default function App() {
               onToggleAudit={() => {
                 const next = !auditOpen;
                 setAuditOpen(next);
-                if (next && user && auditStale) void loadAudit(user.id);
+                if (next && auditStale) void loadAudit();
               }}
-              onRefreshAudit={() => {
-                if (user) void loadAudit(user.id);
-              }}
+              onRefreshAudit={() => void loadAudit()}
             />
           )}
         </div>
       </div>
 
       <p className="foot">
-        Attendance data is stored in your Supabase account. Time display and daily grouping use
-        Asia/Kolkata (IST) with 12-hour AM/PM display. Expected exit is an estimate assuming
-        remaining work can be completed on the 3rd floor. Swipe edits and deletes are recorded in
-        the database audit log.
+        Attendance data is stored live in your Google Sheet via Google Apps Script. Time display
+        and daily grouping use Asia/Kolkata (IST) with 12-hour AM/PM display. Expected exit is an
+        estimate assuming remaining work can be completed on the 3rd floor. Swipe edits and deletes
+        are recorded in the Google Sheet audit log.
       </p>
 
       {error && (
