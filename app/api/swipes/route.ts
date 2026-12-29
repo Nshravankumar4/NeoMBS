@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedUser } from "@/lib/auth";
 
 const DEFAULT_GOOGLE_SCRIPT_URL =
   "https://script.google.com/macros/s/AKfycbwzB_uszljhQH0ytdEl9qfUEIbd0uGOtrH8iUm4xhabsrkYr-IZF0joV6WOePvBOyOPYg/exec";
 
 function getScriptUrl(): string {
-  return (
-    process.env.GOOGLE_SCRIPT_URL ||
-    process.env.NEXT_PUBLIC_GOOGLE_SCRIPT_URL ||
-    DEFAULT_GOOGLE_SCRIPT_URL
-  );
+  return process.env.GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL;
 }
 
 async function parseAppsScriptResponse(res: Response) {
@@ -23,6 +20,10 @@ async function parseAppsScriptResponse(res: Response) {
 }
 
 export async function GET(req: NextRequest) {
+  if (!getAuthenticatedUser(req)) {
+    return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
+  }
+
   try {
     const resource = req.nextUrl.searchParams.get("resource") === "audit" ? "audit" : "list";
     const url = `${getScriptUrl()}?action=${resource}`;
@@ -55,6 +56,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!getAuthenticatedUser(req)) {
+    return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
+  }
+
   try {
     const payload = await req.json();
     const res = await fetch(getScriptUrl(), {
@@ -86,4 +91,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

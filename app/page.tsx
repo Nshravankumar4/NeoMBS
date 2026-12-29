@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ClipboardList, LayoutDashboard, Moon, Sun } from "lucide-react";
+import { ClipboardList, LayoutDashboard, LogOut, Moon, Sun } from "lucide-react";
 import {
   calculateDayFromSorted,
   expectedExit,
@@ -23,6 +23,7 @@ import {
   type Swipe,
   type SwipeType,
 } from "@/lib/attendance";
+import { LoginView } from "@/components/LoginView";
 import { SwipeActionsPanel } from "@/components/SwipeActionsPanel";
 import { CalendarPanel } from "@/components/CalendarPanel";
 import { OverviewPanel, type GuidanceInfo } from "@/components/OverviewPanel";
@@ -36,8 +37,11 @@ function buildEmptyForm(): ManualFormState {
   return { type: "G_IN", date: getTodayIst(), time: "09:00 AM" };
 }
 
+class UnauthorizedError extends Error {}
+
 async function fetchSheetSwipes(signal?: AbortSignal): Promise<Swipe[]> {
   const res = await fetch("/api/swipes", { cache: "no-store", signal });
+  if (res.status === 401) throw new UnauthorizedError("Session expired. Please log in again.");
   const data = (await res.json()) as { swipes?: Swipe[]; error?: string };
   if (!res.ok) throw new Error(data.error || "Failed to load swipes from Google Sheets.");
   return sortSwipes((data.swipes || []) as Swipe[]);
@@ -53,12 +57,16 @@ async function postSheetAction(
     body: JSON.stringify(payload),
     signal,
   });
+  if (res.status === 401) throw new UnauthorizedError("Session expired. Please log in again.");
   const data = (await res.json()) as { swipe?: Swipe; swipes?: Swipe[]; error?: string };
   if (!res.ok) throw new Error(data.error || "Failed to save to Google Sheets.");
   return data;
 }
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<string | null>(null);
+  const [loginUserId, setLoginUserId] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
   const [swipes, setSwipes] = useState<Swipe[]>([]);
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [auditStale, setAuditStale] = useState(true);
@@ -95,6 +103,16 @@ export default function App() {
     } catch {}
   }, [dark]);
 
+  const clearSessionState = useCallback(() => {
+    setAuthUser(null);
+    setSwipes([]);
+    setAuditRows([]);
+    setAuditStale(true);
+    try {
+      sessionStorage.removeItem(CACHE_KEY);
+    } catch {}
+  }, []);
+
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -105,49 +123,105 @@ export default function App() {
       } catch {}
       setError("");
     } catch (e) {
+      if (e instanceof UnauthorizedError) clearSessionState();
       setError((e as Error).message);
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [clearSessionState]);
 
   const loadAudit = useCallback(async () => {
     setAuditLoading(true);
     try {
       const res = await fetch("/api/swipes?resource=audit", { cache: "no-store" });
+      if (res.status === 401) throw new UnauthorizedError("Session expired. Please log in again.");
       const data = (await res.json()) as { audit?: AuditRow[]; error?: string };
       if (!res.ok) throw new Error(data.error || "Failed to load audit log.");
       setAuditRows((data.audit || []) as AuditRow[]);
       setAuditStale(false);
     } catch (e) {
+      if (e instanceof UnauthorizedError) clearSessionState();
       setError((e as Error).message);
     } finally {
       setAuditLoading(false);
     }
-  }, []);
+  }, [clearSessionState]);
 
   useEffect(() => {
-    let hasCache = false;
-    try {
-      const cached = sessionStorage.getItem(CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) {
-          setSwipes(sortSwipes(parsed as Swipe[]));
-          hasCache = true;
+    let cancelled = false;
+    async function init() {
+      try {
+        const res = await fetch("/api/auth", { cache: "no-store" });
+        if (!res.ok) {
+          if (!cancelled) setLoading(false);
+          return;
         }
+        const data = (await res.json()) as { userId?: string };
+        if (cancelled) return;
+        setAuthUser(data.userId || "Admin");
+
+        let hasCache = false;
+        try {
+          const cached = sessionStorage.getItem(CACHE_KEY);
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed)) {
+              setSwipes(sortSwipes(parsed as Swipe[]));
+              hasCache = true;
+            }
+          }
+        } catch {}
+        if (hasCache) setLoading(false);
+        await load();
+      } catch {
+        // Stay on login screen if auth check fails.
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {}
-    if (hasCache) setLoading(false);
-    void load().finally(() => setLoading(false));
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
   }, [load]);
 
   useEffect(() => {
-    if (activeView !== "overview") return;
+    if (!authUser || activeView !== "overview") return;
     setNowTick(Date.now());
     const id = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [activeView]);
+  }, [authUser, activeView]);
+
+  async function login() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: loginUserId, password: loginPassword }),
+      });
+      const data = (await res.json()) as { userId?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || "Invalid credentials.");
+      setAuthUser(data.userId || loginUserId.trim());
+      setLoginPassword("");
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    try {
+      await fetch("/api/auth", { method: "DELETE" });
+    } catch {}
+    clearSessionState();
+    setMessage("");
+    setError("");
+  }
 
   const now = useMemo(() => new Date(nowTick), [nowTick]);
   const todayDay = istDate(now);
@@ -290,6 +364,10 @@ export default function App() {
         if (auditOpen) void loadAudit();
         setMessage(`${swipeLabel[type]} recorded at ${istTime(rec.swipe_timestamp, true)}`);
       } catch (saveError) {
+        if (saveError instanceof UnauthorizedError) {
+          clearSessionState();
+          throw saveError;
+        }
         try {
           const fresh = await fetchSheetSwipes(AbortSignal.timeout(8000));
           setSwipes(fresh);
@@ -373,6 +451,7 @@ export default function App() {
       setManual(false);
       setMessage("Manual swipe saved to Google Sheet. Attendance recalculated.");
     } catch (e) {
+      if (e instanceof UnauthorizedError) clearSessionState();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -404,6 +483,7 @@ export default function App() {
       if (auditOpen) void loadAudit();
       setMessage("Swipe deleted from Google Sheet. Audit history retained.");
     } catch (e) {
+      if (e instanceof UnauthorizedError) clearSessionState();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -497,6 +577,20 @@ export default function App() {
     );
   }
 
+  if (!authUser) {
+    return (
+      <LoginView
+        userId={loginUserId}
+        password={loginPassword}
+        busy={busy}
+        error={error}
+        onUserIdChange={setLoginUserId}
+        onPasswordChange={setLoginPassword}
+        onSubmit={() => void login()}
+      />
+    );
+  }
+
   const historyRows = c.rows
     .slice()
     .sort((a, b) => Date.parse(b.swipe_timestamp) - Date.parse(a.swipe_timestamp));
@@ -520,7 +614,10 @@ export default function App() {
           >
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <span className="window-note">Live Google Sheet sync</span>
+          <span className="muted">{authUser}</span>
+          <button onClick={() => void logout()}>
+            <LogOut size={15} /> Logout
+          </button>
         </div>
       </header>
 
