@@ -395,10 +395,9 @@ export function calculateDayFromSorted(
     0
   );
 
-  // Break is the non-3rd-floor portion of the full office span. Counting all
-  // floor time (not capping it at eight hours) lets extra floor time offset
-  // breaks, as required by the attendance policy.
-  const breakMs = Math.max(0, office - floor);
+  // Extra 3rd-floor time beyond 8h is credited toward the 1h break allowance
+  // (e.g. 45m away + 15m extra 3rd-floor time = 1h allowance used).
+  const breakMs = Math.max(0, office - Math.min(floor, FLOOR_TARGET));
   const targetOpen = day === todayIst && officeOpen && !isStaleOpen;
 
   return {
@@ -451,7 +450,7 @@ export function projectedOfficeSpan(t: DayTotals, now = new Date()): number {
 
 export function remainingOfficeTime(t: DayTotals, now = new Date()): number {
   const officeSpan = projectedOfficeSpan(t, now);
-  const projectedBreak = Math.max(0, officeSpan - t.floor);
+  const projectedBreak = Math.max(0, officeSpan - Math.min(t.floor, FLOOR_TARGET));
   const projectedOfficeTarget =
     OFFICE_TARGET + Math.max(0, projectedBreak - BREAK_ALLOWANCE);
   return Math.max(0, projectedOfficeTarget - officeSpan);
@@ -461,6 +460,14 @@ export function expectedExit(
   t: DayTotals,
   now = new Date()
 ): { time: Date | null; remaining: number; note: string } {
+  if (!t.openOffice && t.rows.length === 0 && t.office === 0 && t.floor === 0) {
+    return {
+      time: null,
+      remaining: OFFICE_TARGET,
+      note: "Record G IN to start today's exit estimate.",
+    };
+  }
+
   const officeLeft = remainingOfficeTime(t, now);
   const floorLeft = Math.max(0, FLOOR_TARGET - t.floor);
   const remaining = Math.max(officeLeft, floorLeft);

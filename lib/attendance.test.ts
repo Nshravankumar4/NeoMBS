@@ -176,7 +176,7 @@ describe("attendance engine", () => {
     const totals = calculateDay(rows, "2026-12-07", new Date("2026-12-08T00:00:00Z"));
     expect(totals.office).toBe(9 * 3600000);
     expect(totals.floor).toBe(8 * 3600000 + 15 * 60000);
-    expect(totals.breakMs).toBe(45 * 60000);
+    expect(totals.breakMs).toBe(60 * 60000);
   });
 
   it("keeps the expected exit steady during a temporary outside break", () => {
@@ -339,7 +339,7 @@ describe("attendance engine", () => {
     }
   });
 
-  it("uses the full floor duration when calculating break, including floor time beyond eight hours", () => {
+  it("credits extra floor time beyond eight hours into the one-hour break allowance", () => {
     const rows = [
       row("1", "G_IN", "09:00"),
       row("2", "3_IN", "09:00"),
@@ -351,7 +351,7 @@ describe("attendance engine", () => {
     const totals = calculateDay(rows, "2026-12-07", new Date("2026-12-08T00:00:00Z"));
     expect(totals.office).toBe(9 * 3600000);
     expect(totals.floor).toBe(8 * 3600000 + 15 * 60000);
-    expect(totals.breakMs).toBe(45 * 60000);
+    expect(totals.breakMs).toBe(60 * 60000);
     expect(expectedExit(totals, new Date("2026-12-07T18:00:00+05:30")).remaining).toBe(0);
   });
 
@@ -369,7 +369,15 @@ describe("attendance engine", () => {
     const totals = calculateDay(rows, "2026-12-07", new Date("2026-12-08T00:00:00Z"));
     expect(totals.office).toBe(9 * 3600000);
     expect(totals.floor).toBe(8 * 3600000 + 15 * 60000);
-    expect(totals.breakMs).toBe(45 * 60000);
+    expect(totals.breakMs).toBe(60 * 60000);
+  });
+
+  it("does not show an expected exit time before G IN is recorded", () => {
+    const empty = calculateDay([], "2026-12-29", new Date("2026-12-29T21:30:00+05:30"));
+    const exit = expectedExit(empty, new Date("2026-12-29T21:30:00+05:30"));
+    expect(exit.time).toBeNull();
+    expect(exit.remaining).toBe(9 * 3600000);
+    expect(exit.note).toContain("G IN");
   });
 
   it("rejects duplicate timestamps for the same swipe action", () => {

@@ -393,7 +393,7 @@ function calculateDay_(all, day, now) {
     return total + clippedDuration_(span.start, span.end, bounds);
   }, 0);
 
-  const breakMs = Math.max(0, office - floor);
+  const breakMs = Math.max(0, office - Math.min(floor, FLOOR_TARGET));
   return { office: office, floor: floor, breakMs: breakMs, rows: rows };
 }
 
